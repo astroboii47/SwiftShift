@@ -749,10 +749,6 @@ struct ScrollResizeShortcutView: View {
 
   private func setKeyboardEnabled(_ enabled: Bool) {
     guard enabled || configuration.mouseEnabled else { return }
-    if !enabled && configuration.mouseEnabled && hasMouseOnlyConflict(configuration.mouseButton) {
-      showTriggerError("This mouse trigger is already used by another action", on: .keyboard)
-      return
-    }
     configuration.keyboardEnabled = enabled
     if enabled && configuration.keyboardShortcut == nil {
       configuration.keyboardShortcut = KeyboardShortcut(keyCode: nil, modifierFlags: [.option])
@@ -765,10 +761,6 @@ struct ScrollResizeShortcutView: View {
     if enabled && configuration.mouseButton == .none {
       configuration.mouseButton = .middle
     }
-    if enabled && !configuration.keyboardEnabled && hasMouseOnlyConflict(configuration.mouseButton) {
-      showTriggerError("This mouse trigger is already used by another action", on: .mouse)
-      return
-    }
     configuration.mouseEnabled = enabled
     if !enabled { configuration.mouseButton = .none }
     saveConfiguration()
@@ -779,20 +771,9 @@ struct ScrollResizeShortcutView: View {
     if buttons.contains(button) { buttons.remove(button) } else { buttons.insert(button) }
     let next = MouseButton(buttons: buttons) ?? button
     guard next != .none || configuration.keyboardEnabled else { return }
-    if !configuration.keyboardEnabled && hasMouseOnlyConflict(next) {
-      showTriggerError("This mouse trigger is already used by another action", on: .mouse)
-      return
-    }
     configuration.mouseButton = next
     configuration.mouseEnabled = next != .none
     saveConfiguration()
-  }
-
-  private func hasMouseOnlyConflict(_ button: MouseButton) -> Bool {
-    ShortcutType.allCases.contains { type in
-      guard let other = ShortcutsManager.shared.load(for: type) else { return false }
-      return !other.keyboardEnabled && other.mouseEnabled && other.mouseButton == button
-    }
   }
 
   private func showTriggerError(_ message: String, on trigger: TriggerKind) {
