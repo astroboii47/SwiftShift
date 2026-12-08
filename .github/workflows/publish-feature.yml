@@ -1,0 +1,23 @@
+name: Publish Scroll Resize Feature
+
+permissions:
+  contents: write
+
+on:
+  workflow_dispatch:
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out fork
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Import feature branch
+        run: |
+          git fetch ".github/workflows/SwiftShift-feature.bundle" \
+            "feature/scroll-resize:refs/remotes/bundle/feature/scroll-resize"
+          git push origin \
+            "refs/remotes/bundle/feature/scroll-resize:refs/heads/feature/scroll-resize"
