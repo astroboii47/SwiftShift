@@ -17,7 +17,50 @@ jobs:
 
       - name: Import feature branch
         run: |
-          git fetch ".github/workflows/SwiftShift-feature.bundle" \
+          git fetch ".github/workflows/SwiftShift-feature-v2.bundle" \
             "feature/scroll-resize:refs/remotes/bundle/feature/scroll-resize"
           git push origin \
             "refs/remotes/bundle/feature/scroll-resize:refs/heads/feature/scroll-resize"
+
+  build:
+    name: Build full Swift Shift app
+    needs: publish
+    runs-on: macos-latest
+    steps:
+      - name: Check out feature branch
+        uses: actions/checkout@v4
+        with:
+          ref: feature/scroll-resize
+
+      - name: Build Release app
+        run: |
+          xcodebuild \
+            -project "Swift Shift.xcodeproj" \
+            -scheme "Swift Shift" \
+            -configuration Release \
+            -derivedDataPath "$RUNNER_TEMP/SwiftShiftDerivedData" \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Ad-hoc sign app bundle
+        run: |
+          APP_PATH="$RUNNER_TEMP/SwiftShiftDerivedData/Build/Products/Release/Swift Shift.app"
+          test -d "$APP_PATH"
+          codesign --force --deep --sign - "$APP_PATH"
+          codesign --verify --deep --strict --verbose=2 "$APP_PATH"
+
+      - name: Package app
+        run: |
+          APP_PATH="$RUNNER_TEMP/SwiftShiftDerivedData/Build/Products/Release/Swift Shift.app"
+          mkdir -p artifacts
+          ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" "artifacts/SwiftShift-Custom-macOS.zip"
+
+      - name: Upload app
+        uses: actions/upload-artifact@v4
+        with:
+          name: SwiftShift-Custom-macOS
+          path: artifacts/SwiftShift-Custom-macOS.zip
+          if-no-files-found: error
+          retention-days: 30
