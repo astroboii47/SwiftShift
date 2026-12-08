@@ -3,18 +3,40 @@ import Foundation
 enum ScrollResizeTrigger: String, CaseIterable {
     case off
     case option
+    case middleButton
     case rightButton
+    case optionMiddle
     case both
+    case middleRight
+    case all
 
-    var usesOption: Bool { self == .option || self == .both }
-    var usesRightButton: Bool { self == .rightButton || self == .both }
+    var usesOption: Bool { self == .option || self == .optionMiddle || self == .both || self == .all }
+    var usesMiddleButton: Bool { self == .middleButton || self == .optionMiddle || self == .middleRight || self == .all }
+    var usesRightButton: Bool { self == .rightButton || self == .both || self == .middleRight || self == .all }
+
+    init(option: Bool, middleButton: Bool, rightButton: Bool) {
+        switch (option, middleButton, rightButton) {
+        case (false, false, false): self = .off
+        case (true, false, false): self = .option
+        case (false, true, false): self = .middleButton
+        case (false, false, true): self = .rightButton
+        case (true, true, false): self = .optionMiddle
+        case (true, false, true): self = .both
+        case (false, true, true): self = .middleRight
+        case (true, true, true): self = .all
+        }
+    }
 
     var title: String {
         switch self {
         case .off: return "Off"
         case .option: return "Option"
+        case .middleButton: return "Middle button"
         case .rightButton: return "Right button"
-        case .both: return "Both"
+        case .optionMiddle: return "Option + middle"
+        case .both: return "Option + right"
+        case .middleRight: return "Middle + right"
+        case .all: return "All three"
         }
     }
 }

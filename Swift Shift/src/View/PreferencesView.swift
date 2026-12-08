@@ -104,7 +104,7 @@ struct PreferencesView: View {
         }
         .labelsHidden()
         .controlSize(.mini)
-        .frame(width: 112)
+        .frame(width: 138)
       }
       .frame(minHeight: 32)
       .onChange(of: scrollResizeTrigger) { _ in

@@ -1,0 +1,61 @@
+name: Build Full Scroll Resize App
+
+permissions:
+  contents: read
+
+on:
+  push:
+    branches: [feature/scroll-resize]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - name: Check out feature branch
+        uses: actions/checkout@v4
+
+      - name: Run SwiftShift tests
+        run: |
+          xcodebuild test \
+            -project "Swift Shift.xcodeproj" \
+            -scheme "Swift Shift" \
+            -destination "platform=macOS" \
+            -only-testing:SwiftShiftTests \
+            -enableCodeCoverage NO \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO
+
+      - name: Build full Release app
+        run: |
+          xcodebuild \
+            -project "Swift Shift.xcodeproj" \
+            -scheme "Swift Shift" \
+            -configuration Release \
+            -derivedDataPath "$RUNNER_TEMP/SwiftShiftDerivedData" \
+            ARCHS="arm64 x86_64" \
+            ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Sign and package full app
+        run: |
+          APP_PATH="$RUNNER_TEMP/SwiftShiftDerivedData/Build/Products/Release/Swift Shift.app"
+          test -d "$APP_PATH"
+          codesign --force --deep --sign - "$APP_PATH"
+          codesign --verify --deep --strict --verbose=2 "$APP_PATH"
+          mkdir -p artifacts
+          ditto -c -k --sequesterRsrc --keepParent \
+            "$APP_PATH" \
+            "artifacts/SwiftShift-Full-Scroll-Resize-universal.zip"
+
+      - name: Upload full app
+        uses: actions/upload-artifact@v4
+        with:
+          name: SwiftShift-Full-Scroll-Resize-universal
+          path: artifacts/SwiftShift-Full-Scroll-Resize-universal.zip
+          if-no-files-found: error
+          retention-days: 30

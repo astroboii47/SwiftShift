@@ -132,11 +132,12 @@ extension NSEvent.ModifierFlags {
 }
 
 enum ScrollResizeInput {
-  static func shouldResize(trigger: ScrollResizeTrigger, flags: CGEventFlags, vertical: CGFloat, horizontal: CGFloat, rightButtonDown: Bool, hasActiveShortcut: Bool) -> Bool {
+  static func shouldResize(trigger: ScrollResizeTrigger, flags: CGEventFlags, vertical: CGFloat, horizontal: CGFloat, middleButtonDown: Bool = false, rightButtonDown: Bool, hasActiveShortcut: Bool) -> Bool {
     let shortcutModifiers: CGEventFlags = [.maskControl, .maskCommand, .maskAlternate, .maskShift]
     let modifiers = flags.intersection(shortcutModifiers)
     let triggerIsActive =
       (trigger.usesOption && modifiers == .maskAlternate) ||
+      (trigger.usesMiddleButton && middleButtonDown && modifiers.isEmpty) ||
       (trigger.usesRightButton && rightButtonDown && modifiers.isEmpty)
     return triggerIsActive && !hasActiveShortcut &&
       vertical.isFinite && horizontal.isFinite && vertical != 0 &&
@@ -987,7 +988,7 @@ class MouseOnlyActionManager {
   private var pendingDowns: [(button: MouseButton, event: CGEvent)] = []
   private var activeAction: MouseAction?
   private var activeButtons: Set<MouseButton> = []   // the buttons the running gesture was started with
-  private var isRightScrollGesture = false
+  private var scrollGestureButton: MouseButton?
   private var suppressUntilAllUp = false
   private var isPassingThrough = false
   private var workspaceNotificationObserver: Any?
@@ -1005,6 +1006,7 @@ class MouseOnlyActionManager {
   func updateSubscriptions() {
     let newTriggers = configuredTriggers()
     var newWatched = newTriggers.keys.reduce(into: Set<MouseButton>()) { $0.formUnion($1) }
+    if PreferencesManager.loadScrollResizeTrigger().usesMiddleButton { newWatched.insert(.middle) }
     if PreferencesManager.loadScrollResizeTrigger().usesRightButton { newWatched.insert(.right) }
 
     if newTriggers != triggers || newWatched != watched {
@@ -1075,7 +1077,8 @@ class MouseOnlyActionManager {
     guard !isSubscribed else { return }
 
     var types = watched.flatMap { [$0.downEventType, $0.upEventType, $0.dragEventType] }.compactMap { $0 }
-    if PreferencesManager.loadScrollResizeTrigger().usesRightButton { types.append(.scrollWheel) }
+    let scrollTrigger = PreferencesManager.loadScrollResizeTrigger()
+    if scrollTrigger.usesMiddleButton || scrollTrigger.usesRightButton { types.append(.scrollWheel) }
     guard !types.isEmpty else { return }
 
     CGEventSupervisor.shared.subscribe(
@@ -1108,7 +1111,7 @@ class MouseOnlyActionManager {
   private func handle(_ event: CGEvent) {
     if isSwiftShiftReplay(event) { return }
     if event.type == .scrollWheel {
-      handleRightButtonScroll(event)
+      handleMouseButtonScroll(event)
       return
     }
     guard let button = MouseButton.physicalButton(of: event), watched.contains(button) else { return }
@@ -1161,8 +1164,10 @@ class MouseOnlyActionManager {
       startAction(action, at: event.location, cancelling: event)
     } else if triggers[buttonsDown] != nil {
       // Single-button trigger: starts once the pointer moves past the click threshold.
-    } else if buttonsDown == [.right] && PreferencesManager.loadScrollResizeTrigger().usesRightButton {
-      // Keep the right press pending until scrolling, dragging, or release reveals intent.
+    } else if buttonsDown.count == 1,
+              let button = buttonsDown.first,
+              scrollResizeEnabled(for: button) {
+      // Keep the button press pending until scrolling, dragging, or release reveals intent.
     } else if !triggers.keys.contains(where: { buttonsDown.isStrictSubset(of: $0) }) {
       // Nothing we watch can still be reached: hand the presses back to the app.
       replayPendingDowns()
@@ -1172,7 +1177,7 @@ class MouseOnlyActionManager {
   }
 
   private func handleDrag(_ event: CGEvent) {
-    if isRightScrollGesture {
+    if scrollGestureButton != nil {
       event.cancel()
       return
     }
@@ -1209,9 +1214,9 @@ class MouseOnlyActionManager {
   }
 
   private func handleUp(_ button: MouseButton, _ event: CGEvent) {
-    if isRightScrollGesture, button == .right {
+    if scrollGestureButton == button {
       if MouseTracker.shared.isScrollResizing { MouseTracker.shared.stopTracking(for: .resize) }
-      isRightScrollGesture = false
+      scrollGestureButton = nil
       event.cancel()
       return
     }
@@ -1250,15 +1255,16 @@ class MouseOnlyActionManager {
     }
   }
 
-  private func handleRightButtonScroll(_ event: CGEvent) {
+  private func handleMouseButtonScroll(_ event: CGEvent) {
     let trigger = PreferencesManager.loadScrollResizeTrigger()
-    guard trigger.usesRightButton,
-          buttonsDown == [.right],
+    guard buttonsDown.count == 1,
+          let button = buttonsDown.first,
+          scrollResizeEnabled(for: button, trigger: trigger),
           !isPassingThrough,
           !suppressUntilAllUp,
           activeAction == nil,
           !ShortcutsManager.shared.hasActiveShortcut,
-          (isRightScrollGesture || pendingDowns.contains(where: { $0.button == .right })),
+          (scrollGestureButton == button || pendingDowns.contains(where: { $0.button == button })),
           let scrollEvent = NSEvent(cgEvent: event)
     else { return }
 
@@ -1269,7 +1275,8 @@ class MouseOnlyActionManager {
       flags: event.flags,
       vertical: vertical,
       horizontal: horizontal,
-      rightButtonDown: true,
+      middleButtonDown: button == .middle,
+      rightButtonDown: button == .right,
       hasActiveShortcut: false
     ) else { return }
     if scrollEvent.momentumPhase != [] {
@@ -1282,9 +1289,18 @@ class MouseOnlyActionManager {
       directionInvertedFromDevice: scrollEvent.isDirectionInvertedFromDevice
     )
     if MouseTracker.shared.resizeWithScroll(at: event.location, delta: steps) {
-      pendingDowns.removeAll { $0.button == .right }
-      isRightScrollGesture = true
+      pendingDowns.removeAll { $0.button == button }
+      scrollGestureButton = button
       event.cancel()
+    }
+  }
+
+  private func scrollResizeEnabled(for button: MouseButton, trigger: ScrollResizeTrigger? = nil) -> Bool {
+    let trigger = trigger ?? PreferencesManager.loadScrollResizeTrigger()
+    switch button {
+    case .middle: return trigger.usesMiddleButton
+    case .right: return trigger.usesRightButton
+    default: return false
     }
   }
 
@@ -1302,12 +1318,12 @@ class MouseOnlyActionManager {
   }
 
   private func reset() {
-    if isRightScrollGesture, MouseTracker.shared.isScrollResizing { MouseTracker.shared.stopTracking(for: .resize) }
+    if scrollGestureButton != nil, MouseTracker.shared.isScrollResizing { MouseTracker.shared.stopTracking(for: .resize) }
     stopActiveAction()
     pendingDowns.removeAll()
     suppressUntilAllUp = false
     isPassingThrough = false
-    isRightScrollGesture = false
+    scrollGestureButton = nil
     buttonsDown = []
   }
 
