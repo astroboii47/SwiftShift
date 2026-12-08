@@ -48,6 +48,7 @@ enum PreferenceKey: String {
     case snapToWindows = "snapToWindows"
     case resizeWithOptionScroll = "resizeWithOptionScroll"
     case scrollResizeTrigger = "scrollResizeTrigger"
+    case invertScrollResize = "invertScrollResize"
     case requireMouseClick = "requireMouseClick"
     case moveWithBothMouseButtons = "moveWithBothMouseButtons"
     case fnShortcutWarningDismissed = "fnShortcutWarningDismissed"

@@ -590,9 +590,243 @@ struct ShortcutView: View {
   }
 }
 
+struct ScrollResizeShortcutView: View {
+  @State private var configuration = ShortcutsManager.shared.loadScrollResizeConfiguration()
+  @State private var keyboardTriggerErrorPulse = false
+  @State private var mouseTriggerErrorPulse = false
+  @State private var errorToastVisible = false
+  @State private var errorToastMessage = ""
+  @AppStorage(PreferenceKey.invertScrollResize.rawValue) private var invertScrollDirection = false
+  let onShortcutChanged: () -> Void
+
+  init(onShortcutChanged: @escaping () -> Void = {}) {
+    self.onShortcutChanged = onShortcutChanged
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      HStack(spacing: 8) {
+        Image(systemName: "arrow.up.left.and.arrow.down.right")
+          .font(.system(size: 15, weight: .medium))
+          .foregroundStyle(.tint)
+          .frame(width: 22)
+        Text("Scroll Resize")
+          .font(.system(size: 15, weight: .semibold))
+      }
+
+      VStack(spacing: 6) {
+        keyboardRow
+        mouseRow
+      }
+
+      HStack(spacing: 8) {
+        Image(systemName: "arrow.up.arrow.down")
+          .font(.system(size: 11))
+          .foregroundStyle(.secondary)
+          .frame(width: 18)
+        VStack(alignment: .leading, spacing: 1) {
+          Text("Invert scroll direction")
+            .font(.system(size: 11, weight: .medium))
+          Text(invertScrollDirection ? "Scroll down to grow" : "Scroll up to grow")
+            .font(.system(size: 9))
+            .foregroundStyle(.tertiary)
+        }
+        Spacer()
+        Toggle("", isOn: $invertScrollDirection)
+          .toggleStyle(.switch)
+          .controlSize(.mini)
+          .labelsHidden()
+      }
+      .padding(.top, 2)
+
+      if errorToastVisible {
+        errorToast
+          .transition(.opacity.combined(with: .scale(scale: 0.98)))
+      }
+    }
+    .padding(10)
+    .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    .overlay(
+      RoundedRectangle(cornerRadius: 12, style: .continuous)
+        .stroke(Color.primary.opacity(0.08), lineWidth: 1)
+    )
+    .onAppear { loadConfiguration() }
+    .onReceive(NotificationCenter.default.publisher(for: .shortcutsDidChange)) { _ in
+      loadConfiguration()
+    }
+  }
+
+  private var keyboardRow: some View {
+    LazyVGrid(columns: rowColumns, spacing: 0) {
+      TriggerToggleButton(
+        title: "Keyboard",
+        icon: "keyboard",
+        isOn: configuration.keyboardEnabled,
+        canTurnOff: configuration.mouseEnabled,
+        isFlashingError: keyboardTriggerErrorPulse,
+        onToggle: setKeyboardEnabled
+      )
+
+      HStack(spacing: 4) {
+        ShortcutRecorderView(shortcut: $configuration.keyboardShortcut)
+          .frame(maxWidth: .infinity)
+          .onChange(of: configuration.keyboardShortcut) { _ in saveConfiguration() }
+          .disabled(!configuration.keyboardEnabled)
+
+        Button {
+          configuration.keyboardShortcut = nil
+          saveConfiguration()
+        } label: {
+          Image(systemName: "xmark.circle.fill")
+            .font(.system(size: 13))
+            .foregroundStyle(.tertiary)
+        }
+        .buttonStyle(.plain)
+        .disabled(!configuration.keyboardEnabled)
+      }
+      .opacity(configuration.keyboardEnabled ? 1 : 0.25)
+    }
+  }
+
+  private var mouseRow: some View {
+    LazyVGrid(columns: rowColumns, spacing: 0) {
+      TriggerToggleButton(
+        title: "Mouse",
+        icon: "computermouse",
+        isOn: configuration.mouseEnabled,
+        canTurnOff: configuration.keyboardEnabled,
+        isFlashingError: mouseTriggerErrorPulse,
+        onToggle: setMouseEnabled
+      )
+
+      LazyVGrid(columns: [GridItem(.flexible(), spacing: 4), GridItem(.flexible(), spacing: 4)], spacing: 4) {
+        ForEach([MouseButton.middle, .right], id: \.self) { button in
+          let selected = configuration.mouseButton.buttons.contains(button)
+          Button {
+            toggleMouseButton(button)
+          } label: {
+            HStack(spacing: 4) {
+              Image(systemName: button == .middle ? "circle.fill" : "capsule.righthalf.filled")
+                .font(.system(size: 11, weight: selected ? .semibold : .regular))
+              Text(button == .middle ? "Middle" : "Right")
+                .font(.system(size: 9, weight: selected ? .semibold : .regular))
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 7)
+            .background(Capsule().fill(selected ? Color.teal.opacity(0.2) : Color.primary.opacity(0.05)))
+            .clipShape(Capsule())
+          }
+          .buttonStyle(.plain)
+          .foregroundStyle(selected ? .teal : .secondary)
+          .accessibilityLabel("\(button.rawValue) mouse button")
+          .accessibilityValue(selected ? "On" : "Off")
+        }
+      }
+      .disabled(!configuration.mouseEnabled)
+      .opacity(configuration.mouseEnabled ? 1 : 0.25)
+    }
+  }
+
+  private var rowColumns: [GridItem] {
+    [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 0)]
+  }
+
+  private var errorToast: some View {
+    HStack(spacing: 6) {
+      Image(systemName: "exclamationmark.triangle.fill")
+        .font(.system(size: 10, weight: .semibold))
+      Text(errorToastMessage)
+        .font(.system(size: 10, weight: .medium))
+        .lineLimit(1)
+        .minimumScaleFactor(0.8)
+    }
+    .foregroundStyle(.red)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .padding(.horizontal, 8)
+    .padding(.vertical, 5)
+    .background(Color.red.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+  }
+
+  private func setKeyboardEnabled(_ enabled: Bool) {
+    guard enabled || configuration.mouseEnabled else { return }
+    if !enabled && configuration.mouseEnabled && hasMouseOnlyConflict(configuration.mouseButton) {
+      showTriggerError("This mouse trigger is already used by another action", on: .keyboard)
+      return
+    }
+    configuration.keyboardEnabled = enabled
+    if enabled && configuration.keyboardShortcut == nil {
+      configuration.keyboardShortcut = KeyboardShortcut(keyCode: nil, modifierFlags: [.option])
+    }
+    saveConfiguration()
+  }
+
+  private func setMouseEnabled(_ enabled: Bool) {
+    guard enabled || configuration.keyboardEnabled else { return }
+    if enabled && configuration.mouseButton == .none {
+      configuration.mouseButton = .middle
+    }
+    if enabled && !configuration.keyboardEnabled && hasMouseOnlyConflict(configuration.mouseButton) {
+      showTriggerError("This mouse trigger is already used by another action", on: .mouse)
+      return
+    }
+    configuration.mouseEnabled = enabled
+    if !enabled { configuration.mouseButton = .none }
+    saveConfiguration()
+  }
+
+  private func toggleMouseButton(_ button: MouseButton) {
+    var buttons = configuration.mouseButton.buttons
+    if buttons.contains(button) { buttons.remove(button) } else { buttons.insert(button) }
+    let next = MouseButton(buttons: buttons) ?? button
+    guard next != .none || configuration.keyboardEnabled else { return }
+    if !configuration.keyboardEnabled && hasMouseOnlyConflict(next) {
+      showTriggerError("This mouse trigger is already used by another action", on: .mouse)
+      return
+    }
+    configuration.mouseButton = next
+    configuration.mouseEnabled = next != .none
+    saveConfiguration()
+  }
+
+  private func hasMouseOnlyConflict(_ button: MouseButton) -> Bool {
+    ShortcutType.allCases.contains { type in
+      guard let other = ShortcutsManager.shared.load(for: type) else { return false }
+      return !other.keyboardEnabled && other.mouseEnabled && other.mouseButton == button
+    }
+  }
+
+  private func showTriggerError(_ message: String, on trigger: TriggerKind) {
+    errorToastMessage = message
+    withAnimation(.easeIn(duration: 0.08)) {
+      errorToastVisible = true
+      keyboardTriggerErrorPulse = trigger == .keyboard
+      mouseTriggerErrorPulse = trigger == .mouse
+    }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) {
+      withAnimation(.easeOut(duration: 0.45)) {
+        keyboardTriggerErrorPulse = false
+        mouseTriggerErrorPulse = false
+      }
+    }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 2.4) {
+      withAnimation(.easeOut(duration: 0.2)) { errorToastVisible = false }
+    }
+  }
+
+  private func saveConfiguration() {
+    ShortcutsManager.shared.saveScrollResizeConfiguration(configuration)
+    onShortcutChanged()
+  }
+
+  private func loadConfiguration() {
+    configuration = ShortcutsManager.shared.loadScrollResizeConfiguration()
+  }
+}
+
 #Preview {
   VStack {
     ShortcutView(type: .move)
     ShortcutView(type: .resize)
+    ScrollResizeShortcutView()
   }.frame(width: MAIN_WINDOW_WIDTH).padding()
 }

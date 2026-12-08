@@ -24,10 +24,13 @@ struct SettingsView: View {
   init(hasPermissions: Bool = false) {
     self._hasPermissions = State(initialValue: hasPermissions)
 
-    let hasFnShortcut = ShortcutType.allCases.contains { type in
+    let hasActionFnShortcut = ShortcutType.allCases.contains { type in
       guard let shortcut = ShortcutsManager.shared.load(for: type), shortcut.keyboardEnabled else { return false }
       return shortcut.keyboardShortcut?.usesFunctionModifier == true
     }
+    let scrollResize = ShortcutsManager.shared.loadScrollResizeConfiguration()
+    let hasFnShortcut = hasActionFnShortcut ||
+      (scrollResize.keyboardEnabled && scrollResize.keyboardShortcut?.usesFunctionModifier == true)
     self._hasFunctionKeyShortcut = State(initialValue: hasFnShortcut)
     self._hadFunctionKeyShortcut = State(initialValue: hasFnShortcut)
   }
@@ -37,10 +40,13 @@ struct SettingsView: View {
   }
 
   private func refreshFunctionKeyWarning() {
-    let hasFnShortcut = ShortcutType.allCases.contains { type in
+    let hasActionFnShortcut = ShortcutType.allCases.contains { type in
       guard let shortcut = ShortcutsManager.shared.load(for: type), shortcut.keyboardEnabled else { return false }
       return shortcut.keyboardShortcut?.usesFunctionModifier == true
     }
+    let scrollResize = ShortcutsManager.shared.loadScrollResizeConfiguration()
+    let hasFnShortcut = hasActionFnShortcut ||
+      (scrollResize.keyboardEnabled && scrollResize.keyboardShortcut?.usesFunctionModifier == true)
 
     if !hasFnShortcut {
       fnShortcutWarningDismissed = false
@@ -73,6 +79,7 @@ struct SettingsView: View {
               ForEach(Array(ShortcutType.allCases), id: \.self) { type in
                 ShortcutView(type: type, onShortcutChanged: refreshFunctionKeyWarning)
               }
+              ScrollResizeShortcutView(onShortcutChanged: refreshFunctionKeyWarning)
             }
 
             if hasFunctionKeyShortcut && !fnShortcutWarningDismissed {

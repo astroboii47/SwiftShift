@@ -4,6 +4,10 @@ import AppKit
 
 fileprivate let swiftShiftReplayMarker: Int64 = 0x5357465453484946
 fileprivate let swiftShiftClickDragThreshold: CGFloat = 4
+fileprivate let scrollResizeKeyboardShortcutKey = "Scroll Resize_keyboardShortcut"
+fileprivate let scrollResizeKeyboardEnabledKey = "Scroll Resize_keyboardEnabled"
+fileprivate let scrollResizeMouseButtonKey = "Scroll Resize_mouseButton"
+fileprivate let scrollResizeMouseEnabledKey = "Scroll Resize_mouseEnabled"
 fileprivate func isSwiftShiftReplay(_ event: CGEvent) -> Bool {
   event.getIntegerValueField(.eventSourceUserData) == swiftShiftReplayMarker
 }
@@ -132,14 +136,8 @@ extension NSEvent.ModifierFlags {
 }
 
 enum ScrollResizeInput {
-  static func shouldResize(trigger: ScrollResizeTrigger, flags: CGEventFlags, vertical: CGFloat, horizontal: CGFloat, middleButtonDown: Bool = false, rightButtonDown: Bool, hasActiveShortcut: Bool) -> Bool {
-    let shortcutModifiers: CGEventFlags = [.maskControl, .maskCommand, .maskAlternate, .maskShift]
-    let modifiers = flags.intersection(shortcutModifiers)
-    let triggerIsActive =
-      (trigger.usesOption && modifiers == .maskAlternate) ||
-      (trigger.usesMiddleButton && middleButtonDown && modifiers.isEmpty) ||
-      (trigger.usesRightButton && rightButtonDown && modifiers.isEmpty)
-    return triggerIsActive && !hasActiveShortcut &&
+  static func shouldResize(triggerActive: Bool, vertical: CGFloat, horizontal: CGFloat, hasBlockingShortcut: Bool) -> Bool {
+    return triggerActive && !hasBlockingShortcut &&
       vertical.isFinite && horizontal.isFinite && vertical != 0 &&
       abs(vertical) >= abs(horizontal)
   }
@@ -147,9 +145,10 @@ enum ScrollResizeInput {
   /// Converts trackpad pixel deltas and mouse-wheel line deltas into stable
   /// zoom steps. Device direction is used so physical scroll-up always grows,
   /// regardless of the macOS "Natural scrolling" preference.
-  static func steps(vertical: CGFloat, precise: Bool, directionInvertedFromDevice: Bool) -> CGFloat {
+  static func steps(vertical: CGFloat, precise: Bool, directionInvertedFromDevice: Bool, inverted: Bool = false) -> CGFloat {
     guard vertical.isFinite, vertical != 0 else { return 0 }
-    let deviceDelta = directionInvertedFromDevice ? -vertical : vertical
+    let physicalDelta = directionInvertedFromDevice ? -vertical : vertical
+    let deviceDelta = inverted ? -physicalDelta : physicalDelta
     if precise { return max(-1, min(1, deviceDelta / 10)) }
     return deviceDelta > 0 ? 1 : -1
   }
@@ -292,6 +291,13 @@ struct UserShortcut {
   }
 }
 
+struct ScrollResizeConfiguration: Equatable {
+  var keyboardShortcut: KeyboardShortcut?
+  var mouseButton: MouseButton
+  var keyboardEnabled: Bool
+  var mouseEnabled: Bool
+}
+
 extension Notification.Name {
   static let shortcutsDidChange = Notification.Name("shortcutsDidChange")
 }
@@ -303,6 +309,7 @@ class ShortcutsManager {
   private var mouseSubscriptions: Set<String> = []
   private var workspaceNotificationObserver: Any?
   private var systemEventObservers: [Any] = []
+  private(set) var isScrollResizeKeyboardActive = false
   var hasActiveShortcut: Bool {
     activeShortcuts.values.contains(true)
   }
@@ -400,6 +407,7 @@ class ShortcutsManager {
   }
 
   private func handleSpaceChange() {
+    isScrollResizeKeyboardActive = false
     for type in ShortcutType.allCases where activeShortcuts[type] == true {
       let action: MouseAction = type == .move ? .move : .resize
       if let loaded = load(for: type) {
@@ -425,6 +433,7 @@ class ShortcutsManager {
     for type in ShortcutType.allCases {
       activeShortcuts[type] = false
     }
+    isScrollResizeKeyboardActive = false
     unregisterForWorkspaceNotifications()
   }
 
@@ -455,6 +464,61 @@ class ShortcutsManager {
     updateGlobalShortcuts()
     MouseOnlyActionManager.shared.updateSubscriptions()
     NotificationCenter.default.post(name: .shortcutsDidChange, object: userShortcut.type)
+  }
+
+  func loadScrollResizeConfiguration() -> ScrollResizeConfiguration {
+    let defaults = UserDefaults.standard
+    let hasSavedConfiguration = defaults.object(forKey: scrollResizeKeyboardEnabledKey) != nil ||
+      defaults.object(forKey: scrollResizeMouseEnabledKey) != nil
+
+    var keyboardShortcut: KeyboardShortcut? = KeyboardShortcut(keyCode: nil, modifierFlags: [.option])
+    if let data = defaults.data(forKey: scrollResizeKeyboardShortcutKey),
+       let decoded = try? JSONDecoder().decode(KeyboardShortcut.self, from: data) {
+      keyboardShortcut = decoded
+    }
+
+    if hasSavedConfiguration {
+      return ScrollResizeConfiguration(
+        keyboardShortcut: keyboardShortcut,
+        mouseButton: MouseButton.parse(rawValue: defaults.string(forKey: scrollResizeMouseButtonKey)),
+        keyboardEnabled: defaults.bool(forKey: scrollResizeKeyboardEnabledKey),
+        mouseEnabled: defaults.bool(forKey: scrollResizeMouseEnabledKey)
+      )
+    }
+
+    // Migrate the first scroll-resize implementation into the unified shortcut UI.
+    let legacy = PreferencesManager.loadScrollResizeTrigger()
+    let mouseButton: MouseButton
+    switch (legacy.usesMiddleButton, legacy.usesRightButton) {
+    case (true, true): mouseButton = .middleRight
+    case (true, false): mouseButton = .middle
+    case (false, true): mouseButton = .right
+    case (false, false): mouseButton = .none
+    }
+    return ScrollResizeConfiguration(
+      keyboardShortcut: keyboardShortcut,
+      mouseButton: mouseButton,
+      keyboardEnabled: legacy.usesOption,
+      mouseEnabled: mouseButton != .none
+    )
+  }
+
+  func saveScrollResizeConfiguration(_ configuration: ScrollResizeConfiguration) {
+    let defaults = UserDefaults.standard
+    if let keyboardShortcut = configuration.keyboardShortcut,
+       let data = try? JSONEncoder().encode(keyboardShortcut) {
+      defaults.set(data, forKey: scrollResizeKeyboardShortcutKey)
+    } else {
+      defaults.removeObject(forKey: scrollResizeKeyboardShortcutKey)
+    }
+    defaults.set(configuration.keyboardEnabled, forKey: scrollResizeKeyboardEnabledKey)
+    defaults.set(configuration.mouseButton.rawValue, forKey: scrollResizeMouseButtonKey)
+    defaults.set(configuration.mouseEnabled, forKey: scrollResizeMouseEnabledKey)
+    defaults.set(ScrollResizeTrigger.off.rawValue, forKey: PreferenceKey.scrollResizeTrigger.rawValue)
+
+    updateGlobalShortcuts()
+    MouseOnlyActionManager.shared.updateSubscriptions()
+    NotificationCenter.default.post(name: .shortcutsDidChange, object: nil)
   }
 
   func load(for type: ShortcutType) -> UserShortcut? {
@@ -730,8 +794,54 @@ class ShortcutsManager {
     return false
   }
 
+  private func addScrollResizeKeyboardMonitors(for configuration: ScrollResizeConfiguration) {
+    guard configuration.keyboardEnabled, let shortcut = configuration.keyboardShortcut else {
+      isScrollResizeKeyboardActive = false
+      return
+    }
+
+    let handler: (NSEvent) -> Void = { [weak self] event in
+      self?.handleScrollResizeShortcutEvent(event, shortcut: shortcut)
+    }
+    if let monitor = NSEvent.addGlobalMonitorForEvents(matching: [.flagsChanged, .keyDown, .keyUp], handler: handler) {
+      globalMonitors.append(monitor)
+    }
+    if let monitor = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .keyDown, .keyUp], handler: { event in
+      handler(event)
+      return event
+    }) {
+      globalMonitors.append(monitor)
+    }
+  }
+
+  private func handleScrollResizeShortcutEvent(_ event: NSEvent, shortcut: KeyboardShortcut) {
+    let flagsMatch = event.modifierFlags.swiftShiftShortcutFlags == shortcut.modifierFlags
+    switch event.type {
+    case .flagsChanged:
+      if shortcut.isModifierOnly {
+        isScrollResizeKeyboardActive = flagsMatch && !shortcut.modifierFlags.isEmpty
+      } else if isScrollResizeKeyboardActive && !flagsMatch {
+        isScrollResizeKeyboardActive = false
+      }
+    case .keyDown:
+      guard !event.isARepeat else { return }
+      if shortcut.isModifierOnly {
+        isScrollResizeKeyboardActive = false
+      } else {
+        isScrollResizeKeyboardActive = matches(event, shortcut)
+      }
+    case .keyUp:
+      if shortcut.isModifierOnly || event.keyCode == shortcut.keyCode {
+        isScrollResizeKeyboardActive = false
+      }
+    default:
+      break
+    }
+  }
+
   private func updateGlobalShortcuts() {
     clearActionsAndMonitors()
+    isScrollResizeKeyboardActive = false
 
     for type in ShortcutType.allCases {
       if let userShortcut = load(for: type), userShortcut.keyboardEnabled, let keyboardShortcut = userShortcut.keyboardShortcut {
@@ -752,6 +862,7 @@ class ShortcutsManager {
         }
       }
     }
+    addScrollResizeKeyboardMonitors(for: loadScrollResizeConfiguration())
     addScrollResizeSubscription()
   }
 
@@ -759,16 +870,15 @@ class ShortcutsManager {
     let key = "scrollResize"
     CGEventSupervisor.shared.subscribe(as: key, to: .cgEvents(.scrollWheel), using: { [weak self] event in
       guard let self = self, let scrollEvent = NSEvent(cgEvent: event) else { return }
-      let trigger = PreferencesManager.loadScrollResizeTrigger()
+      let configuration = self.loadScrollResizeConfiguration()
+      guard configuration.keyboardEnabled, !configuration.mouseEnabled else { return }
       let vertical = scrollEvent.scrollingDeltaY
       let horizontal = scrollEvent.scrollingDeltaX
       guard ScrollResizeInput.shouldResize(
-        trigger: trigger,
-        flags: event.flags,
+        triggerActive: self.isScrollResizeKeyboardActive,
         vertical: vertical,
         horizontal: horizontal,
-        rightButtonDown: false,
-        hasActiveShortcut: self.hasActiveShortcut
+        hasBlockingShortcut: self.hasActiveShortcut
       ) else { return }
       if scrollEvent.momentumPhase != [] {
         if MouseTracker.shared.isScrollResizing { event.cancel() }
@@ -777,7 +887,8 @@ class ShortcutsManager {
       let steps = ScrollResizeInput.steps(
         vertical: vertical,
         precise: scrollEvent.hasPreciseScrollingDeltas,
-        directionInvertedFromDevice: scrollEvent.isDirectionInvertedFromDevice
+        directionInvertedFromDevice: scrollEvent.isDirectionInvertedFromDevice,
+        inverted: PreferencesManager.loadBool(for: .invertScrollResize)
       )
       if MouseTracker.shared.resizeWithScroll(at: event.location, delta: steps) { event.cancel() }
     })
@@ -988,7 +1099,7 @@ class MouseOnlyActionManager {
   private var pendingDowns: [(button: MouseButton, event: CGEvent)] = []
   private var activeAction: MouseAction?
   private var activeButtons: Set<MouseButton> = []   // the buttons the running gesture was started with
-  private var scrollGestureButton: MouseButton?
+  private var scrollGestureButtons: Set<MouseButton> = []
   private var suppressUntilAllUp = false
   private var isPassingThrough = false
   private var workspaceNotificationObserver: Any?
@@ -1006,8 +1117,10 @@ class MouseOnlyActionManager {
   func updateSubscriptions() {
     let newTriggers = configuredTriggers()
     var newWatched = newTriggers.keys.reduce(into: Set<MouseButton>()) { $0.formUnion($1) }
-    if PreferencesManager.loadScrollResizeTrigger().usesMiddleButton { newWatched.insert(.middle) }
-    if PreferencesManager.loadScrollResizeTrigger().usesRightButton { newWatched.insert(.right) }
+    let scrollConfiguration = ShortcutsManager.shared.loadScrollResizeConfiguration()
+    if scrollConfiguration.mouseEnabled {
+      newWatched.formUnion(scrollConfiguration.mouseButton.buttons)
+    }
 
     if newTriggers != triggers || newWatched != watched {
       reset()
@@ -1077,8 +1190,7 @@ class MouseOnlyActionManager {
     guard !isSubscribed else { return }
 
     var types = watched.flatMap { [$0.downEventType, $0.upEventType, $0.dragEventType] }.compactMap { $0 }
-    let scrollTrigger = PreferencesManager.loadScrollResizeTrigger()
-    if scrollTrigger.usesMiddleButton || scrollTrigger.usesRightButton { types.append(.scrollWheel) }
+    if ShortcutsManager.shared.loadScrollResizeConfiguration().mouseEnabled { types.append(.scrollWheel) }
     guard !types.isEmpty else { return }
 
     CGEventSupervisor.shared.subscribe(
@@ -1164,9 +1276,7 @@ class MouseOnlyActionManager {
       startAction(action, at: event.location, cancelling: event)
     } else if triggers[buttonsDown] != nil {
       // Single-button trigger: starts once the pointer moves past the click threshold.
-    } else if buttonsDown.count == 1,
-              let button = buttonsDown.first,
-              scrollResizeEnabled(for: button) {
+    } else if isPendingScrollResizeChord(buttonsDown) {
       // Keep the button press pending until scrolling, dragging, or release reveals intent.
     } else if !triggers.keys.contains(where: { buttonsDown.isStrictSubset(of: $0) }) {
       // Nothing we watch can still be reached: hand the presses back to the app.
@@ -1177,7 +1287,7 @@ class MouseOnlyActionManager {
   }
 
   private func handleDrag(_ event: CGEvent) {
-    if scrollGestureButton != nil {
+    if !scrollGestureButtons.isEmpty {
       event.cancel()
       return
     }
@@ -1214,9 +1324,9 @@ class MouseOnlyActionManager {
   }
 
   private func handleUp(_ button: MouseButton, _ event: CGEvent) {
-    if scrollGestureButton == button {
+    if scrollGestureButtons.contains(button) {
       if MouseTracker.shared.isScrollResizing { MouseTracker.shared.stopTracking(for: .resize) }
-      scrollGestureButton = nil
+      scrollGestureButtons = []
       event.cancel()
       return
     }
@@ -1256,28 +1366,30 @@ class MouseOnlyActionManager {
   }
 
   private func handleMouseButtonScroll(_ event: CGEvent) {
-    let trigger = PreferencesManager.loadScrollResizeTrigger()
-    guard buttonsDown.count == 1,
-          let button = buttonsDown.first,
-          scrollResizeEnabled(for: button, trigger: trigger),
+    let configuration = ShortcutsManager.shared.loadScrollResizeConfiguration()
+    let requiredButtons = configuration.mouseButton.buttons
+    let keyboardSatisfied = !configuration.keyboardEnabled || ShortcutsManager.shared.isScrollResizeKeyboardActive
+    guard configuration.mouseEnabled,
+          !requiredButtons.isEmpty,
+          buttonsDown == requiredButtons,
+          keyboardSatisfied,
           !isPassingThrough,
           !suppressUntilAllUp,
           activeAction == nil,
           !ShortcutsManager.shared.hasActiveShortcut,
-          (scrollGestureButton == button || pendingDowns.contains(where: { $0.button == button })),
+          (scrollGestureButtons == requiredButtons || requiredButtons.allSatisfy { button in
+            pendingDowns.contains(where: { $0.button == button })
+          }),
           let scrollEvent = NSEvent(cgEvent: event)
     else { return }
 
     let vertical = scrollEvent.scrollingDeltaY
     let horizontal = scrollEvent.scrollingDeltaX
     guard ScrollResizeInput.shouldResize(
-      trigger: trigger,
-      flags: event.flags,
+      triggerActive: true,
       vertical: vertical,
       horizontal: horizontal,
-      middleButtonDown: button == .middle,
-      rightButtonDown: button == .right,
-      hasActiveShortcut: false
+      hasBlockingShortcut: false
     ) else { return }
     if scrollEvent.momentumPhase != [] {
       if MouseTracker.shared.isScrollResizing { event.cancel() }
@@ -1286,22 +1398,24 @@ class MouseOnlyActionManager {
     let steps = ScrollResizeInput.steps(
       vertical: vertical,
       precise: scrollEvent.hasPreciseScrollingDeltas,
-      directionInvertedFromDevice: scrollEvent.isDirectionInvertedFromDevice
+      directionInvertedFromDevice: scrollEvent.isDirectionInvertedFromDevice,
+      inverted: PreferencesManager.loadBool(for: .invertScrollResize)
     )
     if MouseTracker.shared.resizeWithScroll(at: event.location, delta: steps) {
-      pendingDowns.removeAll { $0.button == button }
-      scrollGestureButton = button
+      pendingDowns.removeAll { requiredButtons.contains($0.button) }
+      scrollGestureButtons = requiredButtons
       event.cancel()
     }
   }
 
-  private func scrollResizeEnabled(for button: MouseButton, trigger: ScrollResizeTrigger? = nil) -> Bool {
-    let trigger = trigger ?? PreferencesManager.loadScrollResizeTrigger()
-    switch button {
-    case .middle: return trigger.usesMiddleButton
-    case .right: return trigger.usesRightButton
-    default: return false
-    }
+  private func isPendingScrollResizeChord(_ currentButtons: Set<MouseButton>) -> Bool {
+    let configuration = ShortcutsManager.shared.loadScrollResizeConfiguration()
+    guard configuration.mouseEnabled,
+          !configuration.mouseButton.buttons.isEmpty,
+          currentButtons.isSubset(of: configuration.mouseButton.buttons),
+          !configuration.keyboardEnabled || ShortcutsManager.shared.isScrollResizeKeyboardActive
+    else { return false }
+    return true
   }
 
   private func replayPendingDowns() {
@@ -1318,12 +1432,12 @@ class MouseOnlyActionManager {
   }
 
   private func reset() {
-    if scrollGestureButton != nil, MouseTracker.shared.isScrollResizing { MouseTracker.shared.stopTracking(for: .resize) }
+    if !scrollGestureButtons.isEmpty, MouseTracker.shared.isScrollResizing { MouseTracker.shared.stopTracking(for: .resize) }
     stopActiveAction()
     pendingDowns.removeAll()
     suppressUntilAllUp = false
     isPassingThrough = false
-    scrollGestureButton = nil
+    scrollGestureButtons = []
     buttonsDown = []
   }
 

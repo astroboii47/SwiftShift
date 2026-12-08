@@ -126,21 +126,12 @@ final class ScrollResizeTests: XCTestCase {
         XCTAssertEqual(small.size.height, 80)
     }
 
-    func testOptionAndRightButtonScrollTriggers() {
-        let option: CGEventFlags = .maskAlternate
-        XCTAssertTrue(ScrollResizeInput.shouldResize(trigger: .option, flags: option, vertical: 1, horizontal: 0, rightButtonDown: false, hasActiveShortcut: false))
-        XCTAssertFalse(ScrollResizeInput.shouldResize(trigger: .off, flags: option, vertical: 1, horizontal: 0, rightButtonDown: false, hasActiveShortcut: false))
-        XCTAssertTrue(ScrollResizeInput.shouldResize(trigger: .rightButton, flags: [], vertical: 1, horizontal: 0, rightButtonDown: true, hasActiveShortcut: false))
-        XCTAssertFalse(ScrollResizeInput.shouldResize(trigger: .rightButton, flags: [], vertical: 1, horizontal: 0, rightButtonDown: false, hasActiveShortcut: false))
-        XCTAssertTrue(ScrollResizeInput.shouldResize(trigger: .middleButton, flags: [], vertical: 1, horizontal: 0, middleButtonDown: true, rightButtonDown: false, hasActiveShortcut: false))
-        XCTAssertFalse(ScrollResizeInput.shouldResize(trigger: .middleButton, flags: [], vertical: 1, horizontal: 0, middleButtonDown: false, rightButtonDown: false, hasActiveShortcut: false))
-        XCTAssertTrue(ScrollResizeInput.shouldResize(trigger: .all, flags: [], vertical: 1, horizontal: 0, middleButtonDown: true, rightButtonDown: false, hasActiveShortcut: false))
-        XCTAssertTrue(ScrollResizeInput.shouldResize(trigger: .both, flags: option, vertical: 1, horizontal: 0, rightButtonDown: false, hasActiveShortcut: false))
-        XCTAssertTrue(ScrollResizeInput.shouldResize(trigger: .both, flags: [], vertical: 1, horizontal: 0, rightButtonDown: true, hasActiveShortcut: false))
-        XCTAssertFalse(ScrollResizeInput.shouldResize(trigger: .option, flags: [.maskAlternate, .maskShift], vertical: 1, horizontal: 0, rightButtonDown: false, hasActiveShortcut: false))
-        XCTAssertFalse(ScrollResizeInput.shouldResize(trigger: .option, flags: option, vertical: 0, horizontal: 1, rightButtonDown: false, hasActiveShortcut: false))
-        XCTAssertFalse(ScrollResizeInput.shouldResize(trigger: .option, flags: option, vertical: 1, horizontal: 2, rightButtonDown: false, hasActiveShortcut: false))
-        XCTAssertFalse(ScrollResizeInput.shouldResize(trigger: .option, flags: option, vertical: 1, horizontal: 0, rightButtonDown: false, hasActiveShortcut: true))
+    func testScrollResizeTriggerValidation() {
+        XCTAssertTrue(ScrollResizeInput.shouldResize(triggerActive: true, vertical: 1, horizontal: 0, hasBlockingShortcut: false))
+        XCTAssertFalse(ScrollResizeInput.shouldResize(triggerActive: false, vertical: 1, horizontal: 0, hasBlockingShortcut: false))
+        XCTAssertFalse(ScrollResizeInput.shouldResize(triggerActive: true, vertical: 0, horizontal: 1, hasBlockingShortcut: false))
+        XCTAssertFalse(ScrollResizeInput.shouldResize(triggerActive: true, vertical: 1, horizontal: 2, hasBlockingShortcut: false))
+        XCTAssertFalse(ScrollResizeInput.shouldResize(triggerActive: true, vertical: 1, horizontal: 0, hasBlockingShortcut: true))
     }
 
     func testScrollDeltaNormalization() {
@@ -149,5 +140,7 @@ final class ScrollResizeTests: XCTestCase {
         XCTAssertEqual(ScrollResizeInput.steps(vertical: 5, precise: true, directionInvertedFromDevice: false), 0.5)
         XCTAssertEqual(ScrollResizeInput.steps(vertical: 50, precise: true, directionInvertedFromDevice: false), 1)
         XCTAssertEqual(ScrollResizeInput.steps(vertical: 5, precise: true, directionInvertedFromDevice: true), -0.5)
+        XCTAssertEqual(ScrollResizeInput.steps(vertical: 5, precise: true, directionInvertedFromDevice: false, inverted: true), -0.5)
+        XCTAssertEqual(ScrollResizeInput.steps(vertical: -3, precise: false, directionInvertedFromDevice: false, inverted: true), 1)
     }
 }

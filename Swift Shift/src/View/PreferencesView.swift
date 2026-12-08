@@ -36,7 +36,6 @@ struct PreferencesView: View {
   @AppStorage(PreferenceKey.focusOnApp.rawValue) private var focusOnApp = true
   @AppStorage(PreferenceKey.useQuadrants.rawValue) private var useQuadrants = false
   @AppStorage(PreferenceKey.snapToWindows.rawValue) private var snapToWindows = true
-  @AppStorage(PreferenceKey.scrollResizeTrigger.rawValue) private var scrollResizeTrigger = ScrollResizeTrigger.off.rawValue
 
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
@@ -83,33 +82,6 @@ struct PreferencesView: View {
         icon: "macwindow.on.rectangle"
       )
 
-      HStack(spacing: 8) {
-        Image(systemName: "arrow.up.left.and.arrow.down.right")
-          .font(.system(size: 13))
-          .foregroundStyle(.tint)
-          .frame(width: 18)
-        VStack(alignment: .leading, spacing: 1) {
-          Text("Scroll to resize")
-            .font(.system(size: 12, weight: .medium))
-          Text("Grow or shrink the window under the pointer")
-            .font(.system(size: 10))
-            .foregroundStyle(.tertiary)
-            .lineLimit(1)
-        }
-        Spacer()
-        Picker("", selection: $scrollResizeTrigger) {
-          ForEach(ScrollResizeTrigger.allCases, id: \.rawValue) { trigger in
-            Text(trigger.title).tag(trigger.rawValue)
-          }
-        }
-        .labelsHidden()
-        .controlSize(.mini)
-        .frame(width: 138)
-      }
-      .frame(minHeight: 32)
-      .onChange(of: scrollResizeTrigger) { _ in
-        MouseOnlyActionManager.shared.updateSubscriptions()
-      }
     }
   }
 }
