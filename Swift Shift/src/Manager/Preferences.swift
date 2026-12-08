@@ -1,10 +1,31 @@
 import Foundation
 
+enum ScrollResizeTrigger: String, CaseIterable {
+    case off
+    case option
+    case rightButton
+    case both
+
+    var usesOption: Bool { self == .option || self == .both }
+    var usesRightButton: Bool { self == .rightButton || self == .both }
+
+    var title: String {
+        switch self {
+        case .off: return "Off"
+        case .option: return "Option"
+        case .rightButton: return "Right button"
+        case .both: return "Both"
+        }
+    }
+}
+
 enum PreferenceKey: String {
     case focusOnApp = "focusOnApp"
     case showMenuBarIcon = "showMenuBarIcon"
     case useQuadrants = "useQuadrants"
     case snapToWindows = "snapToWindows"
+    case resizeWithOptionScroll = "resizeWithOptionScroll"
+    case scrollResizeTrigger = "scrollResizeTrigger"
     case requireMouseClick = "requireMouseClick"
     case moveWithBothMouseButtons = "moveWithBothMouseButtons"
     case fnShortcutWarningDismissed = "fnShortcutWarningDismissed"
@@ -17,6 +38,17 @@ class PreferencesManager {
     
     static func loadBool(for key: PreferenceKey, defaultValue: Bool = false) -> Bool {
         return UserDefaults.standard.object(forKey: key.rawValue) as? Bool ?? defaultValue
+    }
+
+    static func loadScrollResizeTrigger(defaultValue: ScrollResizeTrigger = .off) -> ScrollResizeTrigger {
+        if let rawValue = UserDefaults.standard.string(forKey: PreferenceKey.scrollResizeTrigger.rawValue),
+           let trigger = ScrollResizeTrigger(rawValue: rawValue) {
+            return trigger
+        }
+        if UserDefaults.standard.object(forKey: PreferenceKey.resizeWithOptionScroll.rawValue) != nil {
+            return loadBool(for: .resizeWithOptionScroll) ? .option : .off
+        }
+        return defaultValue
     }
     
     static func invalidateIgnoredAppsCache() {
@@ -44,7 +76,7 @@ class PreferencesManager {
     private static func migrateDefaultIgnoredAppsIfNeeded() {
         guard !UserDefaults.standard.bool(forKey: PreferenceKey.didMigrateDefaultIgnoredApps.rawValue) else { return }
         
-        var savedApps = UserDefaults.standard.array(forKey: PreferenceKey.ignoredApps.rawValue) as? [String] ?? []
+        let savedApps = UserDefaults.standard.array(forKey: PreferenceKey.ignoredApps.rawValue) as? [String] ?? []
         var merged = Set(savedApps)
         let originalCount = merged.count
         merged.formUnion(DEFAULT_IGNORED_APP_BUNDLE_ID)

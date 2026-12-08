@@ -1,4 +1,5 @@
 import XCTest
+import Cocoa
 @testable import Swift_Shift_Dev
 
 final class WindowManagerTests: XCTestCase {
@@ -95,5 +96,55 @@ final class WindowManagerTests: XCTestCase {
         XCTAssertEqual(bounds.topLeft.y, 100)
         XCTAssertEqual(bounds.topRight.x, 100)
         XCTAssertEqual(bounds.bottomRight.y, 0)
+    }
+}
+
+final class ScrollResizeTests: XCTestCase {
+    func testScrollResizesAroundPointerAnchor() {
+        let original = CGRect(x: 100, y: 200, width: 300, height: 400)
+        let anchor = CGPoint(x: 175, y: 300)
+        let larger = ScrollResizeGeometry.resized(frame: original, anchor: anchor, scrollSteps: 1)
+        let smaller = ScrollResizeGeometry.resized(frame: original, anchor: anchor, scrollSteps: -1)
+
+        XCTAssertEqual(larger.width, original.width * ScrollResizeGeometry.scalePerStep, accuracy: 0.001)
+        XCTAssertEqual(larger.height, original.height * ScrollResizeGeometry.scalePerStep, accuracy: 0.001)
+        XCTAssertEqual(smaller.width, original.width / ScrollResizeGeometry.scalePerStep, accuracy: 0.001)
+        XCTAssertEqual(smaller.height, original.height / ScrollResizeGeometry.scalePerStep, accuracy: 0.001)
+        XCTAssertEqual((anchor.x - larger.minX) / larger.width, 0.25, accuracy: 0.001)
+        XCTAssertEqual((anchor.y - larger.minY) / larger.height, 0.25, accuracy: 0.001)
+        XCTAssertEqual((anchor.x - smaller.minX) / smaller.width, 0.25, accuracy: 0.001)
+        XCTAssertEqual((anchor.y - smaller.minY) / smaller.height, 0.25, accuracy: 0.001)
+    }
+
+    func testScrollDoesNotShrinkBelowSafeSizeOrGrowUndersizedWindow() {
+        let normal = ScrollResizeGeometry.resized(frame: CGRect(x: 0, y: 0, width: 300, height: 250), anchor: .zero, scrollSteps: -100)
+        XCTAssertEqual(normal.size.width, 160)
+        XCTAssertEqual(normal.size.height, 100)
+
+        let small = ScrollResizeGeometry.resized(frame: CGRect(x: 0, y: 0, width: 70, height: 80), anchor: .zero, scrollSteps: -100)
+        XCTAssertEqual(small.size.width, 70)
+        XCTAssertEqual(small.size.height, 80)
+    }
+
+    func testOptionAndRightButtonScrollTriggers() {
+        let option: CGEventFlags = .maskAlternate
+        XCTAssertTrue(ScrollResizeInput.shouldResize(trigger: .option, flags: option, vertical: 1, horizontal: 0, rightButtonDown: false, hasActiveShortcut: false))
+        XCTAssertFalse(ScrollResizeInput.shouldResize(trigger: .off, flags: option, vertical: 1, horizontal: 0, rightButtonDown: false, hasActiveShortcut: false))
+        XCTAssertTrue(ScrollResizeInput.shouldResize(trigger: .rightButton, flags: [], vertical: 1, horizontal: 0, rightButtonDown: true, hasActiveShortcut: false))
+        XCTAssertFalse(ScrollResizeInput.shouldResize(trigger: .rightButton, flags: [], vertical: 1, horizontal: 0, rightButtonDown: false, hasActiveShortcut: false))
+        XCTAssertTrue(ScrollResizeInput.shouldResize(trigger: .both, flags: option, vertical: 1, horizontal: 0, rightButtonDown: false, hasActiveShortcut: false))
+        XCTAssertTrue(ScrollResizeInput.shouldResize(trigger: .both, flags: [], vertical: 1, horizontal: 0, rightButtonDown: true, hasActiveShortcut: false))
+        XCTAssertFalse(ScrollResizeInput.shouldResize(trigger: .option, flags: [.maskAlternate, .maskShift], vertical: 1, horizontal: 0, rightButtonDown: false, hasActiveShortcut: false))
+        XCTAssertFalse(ScrollResizeInput.shouldResize(trigger: .option, flags: option, vertical: 0, horizontal: 1, rightButtonDown: false, hasActiveShortcut: false))
+        XCTAssertFalse(ScrollResizeInput.shouldResize(trigger: .option, flags: option, vertical: 1, horizontal: 2, rightButtonDown: false, hasActiveShortcut: false))
+        XCTAssertFalse(ScrollResizeInput.shouldResize(trigger: .option, flags: option, vertical: 1, horizontal: 0, rightButtonDown: false, hasActiveShortcut: true))
+    }
+
+    func testScrollDeltaNormalization() {
+        XCTAssertEqual(ScrollResizeInput.steps(vertical: 3, precise: false, directionInvertedFromDevice: false), 1)
+        XCTAssertEqual(ScrollResizeInput.steps(vertical: -3, precise: false, directionInvertedFromDevice: false), -1)
+        XCTAssertEqual(ScrollResizeInput.steps(vertical: 5, precise: true, directionInvertedFromDevice: false), 0.5)
+        XCTAssertEqual(ScrollResizeInput.steps(vertical: 50, precise: true, directionInvertedFromDevice: false), 1)
+        XCTAssertEqual(ScrollResizeInput.steps(vertical: 5, precise: true, directionInvertedFromDevice: true), -0.5)
     }
 }

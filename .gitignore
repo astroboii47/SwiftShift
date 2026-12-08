@@ -2,6 +2,7 @@
 xcuserdata
 project.xcworkspace
 build/
+.build/
 
 # Website
 www/node_modules/

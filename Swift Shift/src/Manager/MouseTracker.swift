@@ -3,6 +3,30 @@ import Accessibility
 enum MouseAction: String { case move, resize, none }
 enum Quadrant { case topLeft, top, topRight, left, center, right, bottomLeft, bottom, bottomRight }
 private enum MouseLocationCoordinateSpace { case appKit, coreGraphics }
+
+enum ScrollResizeGeometry {
+    static let scalePerStep: CGFloat = 1.0625
+    static let minimumSize = CGSize(width: 160, height: 100)
+
+    /// Scales a window while keeping the point beneath the cursor stationary.
+    /// This mirrors AltSnap's Zoom action and feels less like the window is
+    /// drifting away than resizing around its centre.
+    static func resized(frame: CGRect, anchor: NSPoint, scrollSteps: CGFloat) -> CGRect {
+        guard frame.width > 0, frame.height > 0, scrollSteps.isFinite else { return frame }
+        let scale = pow(scalePerStep, scrollSteps)
+        let width = max(frame.width * scale, min(frame.width, minimumSize.width))
+        let height = max(frame.height * scale, min(frame.height, minimumSize.height))
+        let anchorX = max(0, min(1, (anchor.x - frame.minX) / frame.width))
+        let anchorY = max(0, min(1, (anchor.y - frame.minY) / frame.height))
+        return CGRect(
+            x: anchor.x - anchorX * width,
+            y: anchor.y - anchorY * height,
+            width: width,
+            height: height
+        )
+    }
+}
+
 class MouseTracker {
     static let shared = MouseTracker()
     private var mouseEventMonitor: Any?, initialMouseLocation, initialWindowLocation: NSPoint?
@@ -19,6 +43,10 @@ class MouseTracker {
     private var queuedExternalMouseUpdateScheduled = false
     private var enhancedUIApp: AXUIElement?
     private var enhancedUIPrev: Bool?
+    private var scrollResizeTimer: Timer?
+    private var scrollResizeDelta: CGFloat = 0
+    private var scrollResizeAnchor: NSPoint?
+    private(set) var isScrollResizing = false
     private init() { registerForSpaceChangeNotifications() }
     deinit { unregisterForSpaceChangeNotifications() }
     private func registerForSpaceChangeNotifications() {
@@ -27,7 +55,8 @@ class MouseTracker {
     private func unregisterForSpaceChangeNotifications() { if let obs = spaceChangeObserver { NSWorkspace.shared.notificationCenter.removeObserver(obs) } }
     private func handleSpaceChange() {
         guard currentAction != .none, trackedWindow != nil else { return }
-        if isTracking { forceResetTracking() }
+        if isScrollResizing { stopTracking(for: .resize) }
+        else if isTracking { forceResetTracking() }
     }
     func startTracking(for action: MouseAction, button: MouseButton) {
         if currentAction != .none { stopTracking(for: currentAction) }
@@ -52,7 +81,44 @@ class MouseTracker {
         flushQueuedExternalMouseUpdate(); flushPendingMouseUpdate()
         AXWindowWriter.shared.endGesture()
         restoreEnhancedUIForTrackedApp()
-        invalidateTrackingTimer(); removeMouseEventMonitor(); resetTrackingVariables(); clearQueuedExternalMouseUpdate(); isTracking = false
+        invalidateTrackingTimer(); scrollResizeTimer?.invalidate(); scrollResizeTimer = nil
+        removeMouseEventMonitor(); resetTrackingVariables(); clearQueuedExternalMouseUpdate(); isTracking = false
+    }
+
+    @discardableResult
+    func resizeWithScroll(at mouseLocation: NSPoint, delta: CGFloat) -> Bool {
+        guard delta.isFinite, delta != 0 else { return false }
+        if !isScrollResizing {
+            guard currentAction == .none else { return false }
+            prepareTracking(for: .resize, mouseLocation: mouseLocation, coordinateSpace: .coreGraphics)
+            guard trackedWindow != nil, initialWindowLocation != nil, windowSize != nil else {
+                stopTracking(for: .resize)
+                return false
+            }
+            isScrollResizing = true
+            isTracking = true
+        }
+        guard let origin = initialWindowLocation, let size = windowSize else { return false }
+        if scrollResizeAnchor == nil { scrollResizeAnchor = mouseLocation }
+        guard let anchor = scrollResizeAnchor else { return false }
+        scrollResizeDelta = max(-36, min(36, scrollResizeDelta + max(-3, min(3, delta))))
+        let rect = ScrollResizeGeometry.resized(
+            frame: CGRect(origin: origin, size: size),
+            anchor: anchor,
+            scrollSteps: scrollResizeDelta
+        )
+        if shouldFocusWindow && !trackedWindowIsFocused, let window = trackedWindow {
+            WindowManager.focus(window: window)
+            trackedWindowIsFocused = true
+        }
+        AXWindowWriter.shared.requestResize(origin: rect.origin, size: rect.size)
+        scrollResizeTimer?.invalidate()
+        let timer = Timer(timeInterval: 0.3, repeats: false) { [weak self] _ in
+            self?.stopTracking(for: .resize)
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        scrollResizeTimer = timer
+        return true
     }
     private static let enhancedUIAttribute = "AXEnhancedUserInterface" as CFString
     /// Disables `AXEnhancedUserInterface` on the tracked window's app for the duration of a
@@ -159,17 +225,8 @@ class MouseTracker {
     }
     private func registerMouseEventMonitor(button: MouseButton) {
         removeMouseEventMonitor()
-        let mask: NSEvent.EventTypeMask
-        switch button {
-        case .left:
-            mask = .leftMouseDragged
-        case .right:
-            mask = .rightMouseDragged
-        case .both:
-            mask = [.leftMouseDragged, .rightMouseDragged]
-        case .none:
-            mask = .mouseMoved
-        }
+        let dragMasks = button.buttons.compactMap(\.dragEventMask)
+        let mask: NSEvent.EventTypeMask = dragMasks.isEmpty ? .mouseMoved : NSEvent.EventTypeMask(dragMasks)
         mouseEventMonitor = NSEvent.addGlobalMonitorForEvents(matching: [mask]) { [weak self] e in self?.handleMouseMoved(e) }
     }
     private func startTrackingTimer() {
@@ -328,7 +385,7 @@ class MouseTracker {
     }
     private func invalidateTrackingTimer() { trackingTimer?.invalidate(); trackingTimer = nil }
     private func removeMouseEventMonitor() { if let m = mouseEventMonitor { NSEvent.removeMonitor(m); mouseEventMonitor = nil } }
-    private func resetTrackingVariables() { pendingMouseLocation = nil; snapRects = []; trackedWindow = nil; initialMouseLocation = nil; initialWindowLocation = nil; currentAction = .none; quadrant = nil; windowSize = nil; mouseLocationCoordinateSpace = .appKit }
+    private func resetTrackingVariables() { pendingMouseLocation = nil; snapRects = []; trackedWindow = nil; initialMouseLocation = nil; initialWindowLocation = nil; currentAction = .none; quadrant = nil; windowSize = nil; mouseLocationCoordinateSpace = .appKit; isScrollResizing = false; scrollResizeDelta = 0; scrollResizeAnchor = nil }
     func pauseTracking() { isTracking = false }
     func resumeTracking() { if currentAction != .none && trackedWindow != nil { isTracking = true } }
     private func checkForKeyPresses() -> Bool {
