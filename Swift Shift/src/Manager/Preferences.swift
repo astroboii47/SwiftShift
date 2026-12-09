@@ -49,7 +49,7 @@ enum PreferenceKey: String {
     case resizeWithOptionScroll = "resizeWithOptionScroll"
     case scrollResizeTrigger = "scrollResizeTrigger"
     case invertScrollResize = "invertScrollResize"
-    case allowStagedScrollResizeChord = "allowStagedScrollResizeChord"
+    case allowStagedResizeChord = "allowStagedResizeChord"
     case requireMouseClick = "requireMouseClick"
     case moveWithBothMouseButtons = "moveWithBothMouseButtons"
     case fnShortcutWarningDismissed = "fnShortcutWarningDismissed"
