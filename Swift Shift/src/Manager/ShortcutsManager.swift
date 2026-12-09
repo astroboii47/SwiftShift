@@ -324,14 +324,24 @@ struct UserShortcut {
   var mouseButton: MouseButton
   var keyboardEnabled: Bool
   var mouseEnabled: Bool
+  var independentTriggers: Bool
 
-  init(type: ShortcutType, shortcut: Shortcut? = nil, keyboardShortcut: KeyboardShortcut? = nil, mouseButton: MouseButton, keyboardEnabled: Bool = true, mouseEnabled: Bool = false) {
+  init(type: ShortcutType, shortcut: Shortcut? = nil, keyboardShortcut: KeyboardShortcut? = nil, mouseButton: MouseButton, keyboardEnabled: Bool = true, mouseEnabled: Bool = false, independentTriggers: Bool = true) {
     self.type = type
     self.shortcut = shortcut
     self.keyboardShortcut = keyboardShortcut ?? shortcut.map { KeyboardShortcut(shortcut: $0) }
     self.mouseButton = mouseButton
     self.keyboardEnabled = keyboardEnabled
     self.mouseEnabled = mouseEnabled
+    self.independentTriggers = independentTriggers
+  }
+
+  var mouseCanTriggerIndependently: Bool {
+    mouseEnabled && (!keyboardEnabled || independentTriggers)
+  }
+
+  var keyboardRequiresMouseButton: Bool {
+    mouseEnabled && !independentTriggers
   }
 }
 
@@ -504,6 +514,7 @@ class ShortcutsManager {
     UserDefaults.standard.set(userShortcut.mouseButton.rawValue, forKey: mouseButtonKey(for: userShortcut.type))
     UserDefaults.standard.set(userShortcut.keyboardEnabled, forKey: keyboardEnabledKey(for: userShortcut.type))
     UserDefaults.standard.set(userShortcut.mouseEnabled, forKey: mouseEnabledKey(for: userShortcut.type))
+    UserDefaults.standard.set(userShortcut.independentTriggers, forKey: independentTriggersKey(for: userShortcut.type))
 
     updateGlobalShortcuts()
     MouseOnlyActionManager.shared.updateSubscriptions()
@@ -570,6 +581,7 @@ class ShortcutsManager {
     let hasSavedKeyboardTrigger = UserDefaults.standard.object(forKey: keyboardEnabledKey(for: type)) != nil
     let hasSavedMouseTrigger = UserDefaults.standard.object(forKey: mouseEnabledKey(for: type)) != nil
     let keyboardEnabled = loadTriggerBool(forKey: keyboardEnabledKey(for: type), defaultValue: true)
+    let independentTriggers = loadTriggerBool(forKey: independentTriggersKey(for: type), defaultValue: true)
     let mouseEnabled = loadTriggerBool(
       forKey: mouseEnabledKey(for: type),
       defaultValue: !hasSavedKeyboardTrigger && !hasSavedMouseTrigger && PreferencesManager.loadBool(for: .requireMouseClick) && mouseButton != .none
@@ -579,14 +591,14 @@ class ShortcutsManager {
       do {
         let keyboardShortcut = try JSONDecoder().decode(KeyboardShortcut.self, from: data)
         let shortcut = loadLegacyShortcut(for: type) ?? keyboardShortcut.shortcutRecorderShortcut
-        return UserShortcut(type: type, shortcut: shortcut, keyboardShortcut: keyboardShortcut, mouseButton: mouseButton, keyboardEnabled: keyboardEnabled, mouseEnabled: mouseEnabled)
+        return UserShortcut(type: type, shortcut: shortcut, keyboardShortcut: keyboardShortcut, mouseButton: mouseButton, keyboardEnabled: keyboardEnabled, mouseEnabled: mouseEnabled, independentTriggers: independentTriggers)
       } catch {
         print("Error decoding shortcut: \(error.localizedDescription)")
       }
     }
 
     if let shortcut = loadLegacyShortcut(for: type) {
-      let migrated = UserShortcut(type: type, shortcut: shortcut, mouseButton: mouseButton, keyboardEnabled: keyboardEnabled, mouseEnabled: mouseEnabled)
+      let migrated = UserShortcut(type: type, shortcut: shortcut, mouseButton: mouseButton, keyboardEnabled: keyboardEnabled, mouseEnabled: mouseEnabled, independentTriggers: independentTriggers)
 
       if let keyboardShortcut = migrated.keyboardShortcut {
         do {
@@ -601,7 +613,7 @@ class ShortcutsManager {
       return migrated
     }
 
-    return UserShortcut(type: type, mouseButton: mouseButton, keyboardEnabled: keyboardEnabled, mouseEnabled: mouseEnabled)
+    return UserShortcut(type: type, mouseButton: mouseButton, keyboardEnabled: keyboardEnabled, mouseEnabled: mouseEnabled, independentTriggers: independentTriggers)
   }
 
   func delete(for type: ShortcutType) {
@@ -610,6 +622,7 @@ class ShortcutsManager {
     UserDefaults.standard.removeObject(forKey: mouseButtonKey(for: type))
     UserDefaults.standard.removeObject(forKey: keyboardEnabledKey(for: type))
     UserDefaults.standard.removeObject(forKey: mouseEnabledKey(for: type))
+    UserDefaults.standard.removeObject(forKey: independentTriggersKey(for: type))
     updateGlobalShortcuts()
     MouseOnlyActionManager.shared.updateSubscriptions()
     NotificationCenter.default.post(name: .shortcutsDidChange, object: type)
@@ -663,6 +676,10 @@ class ShortcutsManager {
 
   private func mouseEnabledKey(for type: ShortcutType) -> String {
     "\(type.rawValue)_mouseEnabled"
+  }
+
+  private func independentTriggersKey(for type: ShortcutType) -> String {
+    "\(type.rawValue)_independentTriggers"
   }
 
   private func loadTriggerBool(forKey key: String, defaultValue: Bool) -> Bool {
@@ -940,7 +957,7 @@ class ShortcutsManager {
   }
 
   private func startTracking(_ userShortcut: UserShortcut, _ action: MouseAction) {
-    if !userShortcut.mouseEnabled || userShortcut.mouseButton == .none {
+    if !userShortcut.keyboardRequiresMouseButton || userShortcut.mouseButton == .none {
       MouseTracker.shared.startTracking(for: action, button: .none)
       return
     }
@@ -1259,7 +1276,7 @@ class MouseOnlyActionManager {
     var result: [Set<MouseButton>: MouseAction] = [:]
     for type in ShortcutType.allCases {
       guard let shortcut = ShortcutsManager.shared.load(for: type),
-            !shortcut.keyboardEnabled, shortcut.mouseEnabled, shortcut.mouseButton.canTriggerWithoutKeyboard
+            shortcut.mouseCanTriggerIndependently, shortcut.mouseButton.canTriggerWithoutKeyboard
       else { continue }
       result[shortcut.mouseButton.buttons] = type == .move ? .move : .resize
     }
@@ -1485,8 +1502,7 @@ class MouseOnlyActionManager {
       current: stagedResizeChordButtons,
       button: button,
       isDown: isDown,
-      enabled: resizeShortcut?.mouseEnabled == true &&
-        resizeShortcut?.keyboardEnabled == false &&
+      enabled: resizeShortcut?.mouseCanTriggerIndependently == true &&
         PreferencesManager.loadBool(for: .allowStagedResizeChord),
       requiredButtons: resizeShortcut?.mouseButton.buttons ?? []
     )
@@ -1494,8 +1510,7 @@ class MouseOnlyActionManager {
 
   private func switchMoveToResizeIfConfigured(button: MouseButton, event: CGEvent) -> Bool {
     let resizeShortcut = ShortcutsManager.shared.load(for: .resize)
-    let enabled = resizeShortcut?.mouseEnabled == true &&
-      resizeShortcut?.keyboardEnabled == false &&
+    let enabled = resizeShortcut?.mouseCanTriggerIndependently == true &&
       PreferencesManager.loadBool(for: .allowStagedResizeChord)
     guard MouseChordInput.shouldSwitchMoveToResize(
       activeAction: activeAction,

@@ -199,3 +199,40 @@ final class MouseChordTests: XCTestCase {
         ))
     }
 }
+
+final class IndependentTriggerTests: XCTestCase {
+    func testMouseCanTriggerWhenKeyboardIsAlsoEnabled() {
+        let shortcut = UserShortcut(
+            type: .move,
+            mouseButton: .middle,
+            keyboardEnabled: true,
+            mouseEnabled: true,
+            independentTriggers: true
+        )
+        XCTAssertTrue(shortcut.mouseCanTriggerIndependently)
+        XCTAssertFalse(shortcut.keyboardRequiresMouseButton)
+    }
+
+    func testCombinedModeDoesNotCreateMouseOnlyTrigger() {
+        let shortcut = UserShortcut(
+            type: .move,
+            mouseButton: .middle,
+            keyboardEnabled: true,
+            mouseEnabled: true,
+            independentTriggers: false
+        )
+        XCTAssertFalse(shortcut.mouseCanTriggerIndependently)
+        XCTAssertTrue(shortcut.keyboardRequiresMouseButton)
+    }
+
+    func testMouseOnlyModeRemainsIndependent() {
+        let shortcut = UserShortcut(
+            type: .move,
+            mouseButton: .middle,
+            keyboardEnabled: false,
+            mouseEnabled: true,
+            independentTriggers: false
+        )
+        XCTAssertTrue(shortcut.mouseCanTriggerIndependently)
+    }
+}

@@ -312,6 +312,10 @@ struct ShortcutView: View {
         mouseRow
       }
 
+      if shortcut.keyboardEnabled && shortcut.mouseEnabled {
+        independentTriggersRow
+      }
+
       if shortcut.type == .resize {
         stagedResizeChordRow
       }
@@ -400,7 +404,7 @@ struct ShortcutView: View {
   }
 
   private var stagedResizeChordRow: some View {
-    let isAvailable = !shortcut.keyboardEnabled && shortcut.mouseEnabled && shortcut.mouseButton == .middleRight
+    let isAvailable = shortcut.mouseCanTriggerIndependently && shortcut.mouseButton == .middleRight
     return HStack(spacing: 8) {
       Image(systemName: "button.programmable")
         .font(.system(size: 11))
@@ -421,6 +425,30 @@ struct ShortcutView: View {
         .disabled(!isAvailable)
     }
     .opacity(isAvailable ? 1 : 0.35)
+  }
+
+  private var independentTriggersRow: some View {
+    HStack(spacing: 8) {
+      Image(systemName: "arrow.triangle.branch")
+        .font(.system(size: 11))
+        .foregroundStyle(.secondary)
+        .frame(width: 18)
+      VStack(alignment: .leading, spacing: 1) {
+        Text("Independent triggers")
+          .font(.system(size: 11, weight: .medium))
+        Text("Keyboard or mouse can activate \(shortcut.type.rawValue.lowercased())")
+          .font(.system(size: 9))
+          .foregroundStyle(.tertiary)
+      }
+      Spacer()
+      Toggle("", isOn: Binding(
+        get: { shortcut.independentTriggers },
+        set: setIndependentTriggers
+      ))
+        .toggleStyle(.switch)
+        .controlSize(.mini)
+        .labelsHidden()
+    }
   }
 
   private var errorToast: some View {
@@ -486,7 +514,7 @@ struct ShortcutView: View {
   }
 
   private func setMouseButton(_ next: MouseButton) {
-    if !shortcut.keyboardEnabled {
+    if !shortcut.keyboardEnabled || shortcut.independentTriggers {
       guard next.canTriggerWithoutKeyboard else {
         showTriggerError("Mouse-only shortcuts need the middle button or a two-button combination", on: .mouse)
         return
@@ -531,14 +559,14 @@ struct ShortcutView: View {
     guard enabled || shortcut.keyboardEnabled else { return }
 
     let mouseOnlyButton: MouseButton = shortcut.mouseButton.canTriggerWithoutKeyboard ? shortcut.mouseButton : .both
-    if enabled && !shortcut.keyboardEnabled && hasOtherMouseOnlyAction(using: mouseOnlyButton) {
+    if enabled && (!shortcut.keyboardEnabled || shortcut.independentTriggers) && hasOtherMouseOnlyAction(using: mouseOnlyButton) {
       showTriggerConflict(on: .mouse)
       return
     }
 
     shortcut.mouseEnabled = enabled
     if enabled {
-      if shortcut.keyboardEnabled {
+      if shortcut.keyboardEnabled && !shortcut.independentTriggers {
         if shortcut.mouseButton == .none {
           shortcut.mouseButton = .left
         }
@@ -549,6 +577,21 @@ struct ShortcutView: View {
       shortcut.mouseButton = .none
     }
 
+    saveShortcut()
+  }
+
+  private func setIndependentTriggers(_ enabled: Bool) {
+    if enabled && shortcut.mouseEnabled {
+      guard shortcut.mouseButton.canTriggerWithoutKeyboard else {
+        showTriggerError("Independent mouse triggers need the middle button or a two-button combination", on: .mouse)
+        return
+      }
+      guard !hasOtherMouseOnlyAction(using: shortcut.mouseButton) else {
+        showTriggerConflict(on: .mouse)
+        return
+      }
+    }
+    shortcut.independentTriggers = enabled
     saveShortcut()
   }
 
@@ -586,7 +629,7 @@ struct ShortcutView: View {
   private func hasOtherMouseOnlyAction(using button: MouseButton) -> Bool {
     ShortcutType.allCases.contains { type in
       guard type != shortcut.type, let other = ShortcutsManager.shared.load(for: type) else { return false }
-      return !other.keyboardEnabled && other.mouseEnabled && other.mouseButton == button
+      return other.mouseCanTriggerIndependently && other.mouseButton == button
     }
   }
 
