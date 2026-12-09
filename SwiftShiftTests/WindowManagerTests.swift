@@ -168,4 +168,34 @@ final class MouseChordTests: XCTestCase {
         XCTAssertTrue(MouseChordInput.stagedChordButtons(
             current: [], button: .right, isDown: true, enabled: true, requiredButtons: required).isEmpty)
     }
+
+    func testActiveMiddleMoveCanSwitchToResizeOnRightDown() {
+        XCTAssertTrue(MouseChordInput.shouldSwitchMoveToResize(
+            activeAction: .move,
+            pressedButton: .right,
+            activeButtons: [.middle],
+            currentButtons: [.middle, .right],
+            enabled: true,
+            resizeButtons: [.middle, .right]
+        ))
+    }
+
+    func testMoveResizeSwitchRejectsWrongState() {
+        XCTAssertFalse(MouseChordInput.shouldSwitchMoveToResize(
+            activeAction: .move,
+            pressedButton: .right,
+            activeButtons: [.middle],
+            currentButtons: [.middle, .right],
+            enabled: false,
+            resizeButtons: [.middle, .right]
+        ))
+        XCTAssertFalse(MouseChordInput.shouldSwitchMoveToResize(
+            activeAction: .resize,
+            pressedButton: .right,
+            activeButtons: [.middle],
+            currentButtons: [.middle, .right],
+            enabled: true,
+            resizeButtons: [.middle, .right]
+        ))
+    }
 }

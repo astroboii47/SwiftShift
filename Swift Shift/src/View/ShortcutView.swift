@@ -409,7 +409,7 @@ struct ShortcutView: View {
       VStack(alignment: .leading, spacing: 1) {
         Text("Middle, then Right")
           .font(.system(size: 11, weight: .medium))
-        Text("Hold Middle, then press Right to resize")
+        Text("Hold Right while moving with Middle to resize")
           .font(.system(size: 9))
           .foregroundStyle(.tertiary)
       }

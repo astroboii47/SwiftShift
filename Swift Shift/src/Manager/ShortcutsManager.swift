@@ -180,6 +180,22 @@ enum MouseChordInput {
     }
     return result
   }
+
+  static func shouldSwitchMoveToResize(
+    activeAction: MouseAction?,
+    pressedButton: MouseButton,
+    activeButtons: Set<MouseButton>,
+    currentButtons: Set<MouseButton>,
+    enabled: Bool,
+    resizeButtons: Set<MouseButton>
+  ) -> Bool {
+    enabled &&
+      activeAction == .move &&
+      pressedButton == .right &&
+      activeButtons.contains(.middle) &&
+      resizeButtons == Set([.middle, .right]) &&
+      currentButtons == resizeButtons
+  }
 }
 
 struct KeyboardShortcut: Codable, Equatable {
@@ -1129,6 +1145,7 @@ class MouseOnlyActionManager {
   private var activeButtons: Set<MouseButton> = []   // the buttons the running gesture was started with
   private var scrollGestureButtons: Set<MouseButton> = []
   private var stagedResizeChordButtons: Set<MouseButton> = []
+  private var didSwitchMoveToResize = false
   private var suppressUntilAllUp = false
   private var isPassingThrough = false
   private var workspaceNotificationObserver: Any?
@@ -1284,6 +1301,8 @@ class MouseOnlyActionManager {
   }
 
   private func handleDown(_ button: MouseButton, _ event: CGEvent) {
+    if switchMoveToResizeIfConfigured(button: button, event: event) { return }
+
     if activeAction != nil || suppressUntilAllUp {
       event.cancel()
       return
@@ -1362,6 +1381,14 @@ class MouseOnlyActionManager {
       return
     }
     if activeAction != nil {
+      if didSwitchMoveToResize,
+         activeAction == .resize,
+         button == .right,
+         buttonsDown.contains(.middle) {
+        switchResizeBackToMove(at: event.location)
+        event.cancel()
+        return
+      }
       // Releasing one of the gesture's own buttons ends it. An extra button that was
       // swallowed mid-gesture is swallowed again on the way up and changes nothing.
       if activeButtons.contains(button) {
@@ -1465,6 +1492,46 @@ class MouseOnlyActionManager {
     )
   }
 
+  private func switchMoveToResizeIfConfigured(button: MouseButton, event: CGEvent) -> Bool {
+    let resizeShortcut = ShortcutsManager.shared.load(for: .resize)
+    let enabled = resizeShortcut?.mouseEnabled == true &&
+      resizeShortcut?.keyboardEnabled == false &&
+      PreferencesManager.loadBool(for: .allowStagedResizeChord)
+    guard MouseChordInput.shouldSwitchMoveToResize(
+      activeAction: activeAction,
+      pressedButton: button,
+      activeButtons: activeButtons,
+      currentButtons: buttonsDown,
+      enabled: enabled,
+      resizeButtons: resizeShortcut?.mouseButton.buttons ?? []
+    ) else { return false }
+
+    MouseTracker.shared.stopTracking(for: .move)
+    activeAction = nil
+    activeButtons = []
+    if MouseTracker.shared.startTrackingForExternalMouseUpdates(for: .resize, initialMouseLocation: event.location) {
+      activeAction = .resize
+      activeButtons = buttonsDown
+      didSwitchMoveToResize = true
+    } else if MouseTracker.shared.startTrackingForExternalMouseUpdates(for: .move, initialMouseLocation: event.location) {
+      activeAction = .move
+      activeButtons = [.middle]
+    }
+    event.cancel()
+    return true
+  }
+
+  private func switchResizeBackToMove(at location: CGPoint) {
+    MouseTracker.shared.stopTracking(for: .resize)
+    activeAction = nil
+    activeButtons = []
+    didSwitchMoveToResize = false
+    if MouseTracker.shared.startTrackingForExternalMouseUpdates(for: .move, initialMouseLocation: location) {
+      activeAction = .move
+      activeButtons = [.middle]
+    }
+  }
+
   private func replayPendingDowns() {
     for pending in pendingDowns { postSwiftShiftReplay(pending.event) }
     pendingDowns.removeAll()
@@ -1476,6 +1543,7 @@ class MouseOnlyActionManager {
       self.activeAction = nil
     }
     activeButtons = []
+    didSwitchMoveToResize = false
   }
 
   private func reset() {
@@ -1486,6 +1554,7 @@ class MouseOnlyActionManager {
     isPassingThrough = false
     scrollGestureButtons = []
     stagedResizeChordButtons = []
+    didSwitchMoveToResize = false
     buttonsDown = []
   }
 
