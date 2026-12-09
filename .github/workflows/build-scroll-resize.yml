@@ -46,7 +46,12 @@ jobs:
           APP_PATH="$RUNNER_TEMP/SwiftShiftDerivedData/Build/Products/Release/Swift Shift.app"
           test -d "$APP_PATH"
           codesign --force --deep --sign - "$APP_PATH"
+          codesign --force --sign - \
+            --requirements '=designated => identifier "com.pablopunk.Swift-Shift"' \
+            "$APP_PATH"
           codesign --verify --deep --strict --verbose=2 "$APP_PATH"
+          codesign -d -r- "$APP_PATH" 2>&1 | grep -F \
+            'designated => identifier "com.pablopunk.Swift-Shift"'
           mkdir -p artifacts
           ditto -c -k --sequesterRsrc --keepParent \
             "$APP_PATH" \

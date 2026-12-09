@@ -143,4 +143,27 @@ final class ScrollResizeTests: XCTestCase {
         XCTAssertEqual(ScrollResizeInput.steps(vertical: 5, precise: true, directionInvertedFromDevice: false, inverted: true), -0.5)
         XCTAssertEqual(ScrollResizeInput.steps(vertical: -3, precise: false, directionInvertedFromDevice: false, inverted: true), 1)
     }
+
+    func testStagedMiddleThenRightChordSurvivesMissingHIDState() {
+        let required: Set<MouseButton> = [.middle, .right]
+        let middle = ScrollResizeInput.stagedChordButtons(
+            current: [], button: .middle, isDown: true, enabled: true, requiredButtons: required)
+        XCTAssertEqual(middle, [.middle])
+
+        let complete = ScrollResizeInput.stagedChordButtons(
+            current: middle, button: .right, isDown: true, enabled: true, requiredButtons: required)
+        XCTAssertEqual(complete, required)
+
+        let released = ScrollResizeInput.stagedChordButtons(
+            current: complete, button: .middle, isDown: false, enabled: true, requiredButtons: required)
+        XCTAssertTrue(released.isEmpty)
+    }
+
+    func testStagedChordRequiresToggleAndMiddleFirst() {
+        let required: Set<MouseButton> = [.middle, .right]
+        XCTAssertTrue(ScrollResizeInput.stagedChordButtons(
+            current: [], button: .middle, isDown: true, enabled: false, requiredButtons: required).isEmpty)
+        XCTAssertTrue(ScrollResizeInput.stagedChordButtons(
+            current: [], button: .right, isDown: true, enabled: true, requiredButtons: required).isEmpty)
+    }
 }

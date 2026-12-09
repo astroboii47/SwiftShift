@@ -597,6 +597,7 @@ struct ScrollResizeShortcutView: View {
   @State private var errorToastVisible = false
   @State private var errorToastMessage = ""
   @AppStorage(PreferenceKey.invertScrollResize.rawValue) private var invertScrollDirection = false
+  @AppStorage(PreferenceKey.allowStagedScrollResizeChord.rawValue) private var allowStagedChord = false
   let onShortcutChanged: () -> Void
 
   init(onShortcutChanged: @escaping () -> Void = {}) {
@@ -638,6 +639,27 @@ struct ScrollResizeShortcutView: View {
           .labelsHidden()
       }
       .padding(.top, 2)
+
+      HStack(spacing: 8) {
+        Image(systemName: "button.programmable")
+          .font(.system(size: 11))
+          .foregroundStyle(.secondary)
+          .frame(width: 18)
+        VStack(alignment: .leading, spacing: 1) {
+          Text("Middle, then Right")
+            .font(.system(size: 11, weight: .medium))
+          Text("Keep Middle armed while you press Right")
+            .font(.system(size: 9))
+            .foregroundStyle(.tertiary)
+        }
+        Spacer()
+        Toggle("", isOn: $allowStagedChord)
+          .toggleStyle(.switch)
+          .controlSize(.mini)
+          .labelsHidden()
+          .disabled(configuration.mouseButton != .middleRight)
+      }
+      .opacity(configuration.mouseButton == .middleRight ? 1 : 0.35)
 
       if errorToastVisible {
         errorToast

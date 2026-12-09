@@ -152,6 +152,31 @@ enum ScrollResizeInput {
     if precise { return max(-1, min(1, deviceDelta / 10)) }
     return deviceDelta > 0 ? 1 : -1
   }
+
+  /// Keeps a Middle-first chord armed even when a mouse driver does not report
+  /// the held Middle button in the later Right-button event's HID state.
+  static func stagedChordButtons(
+    current: Set<MouseButton>,
+    button: MouseButton,
+    isDown: Bool,
+    enabled: Bool,
+    requiredButtons: Set<MouseButton>
+  ) -> Set<MouseButton> {
+    guard enabled, requiredButtons == Set([.middle, .right]) else { return [] }
+    var result = current
+    if isDown {
+      if button == .middle {
+        result = [.middle]
+      } else if button == .right, result.contains(.middle) {
+        result.insert(.right)
+      }
+    } else if button == .middle {
+      result.removeAll()
+    } else {
+      result.remove(button)
+    }
+    return result
+  }
 }
 
 struct KeyboardShortcut: Codable, Equatable {
@@ -1100,6 +1125,7 @@ class MouseOnlyActionManager {
   private var activeAction: MouseAction?
   private var activeButtons: Set<MouseButton> = []   // the buttons the running gesture was started with
   private var scrollGestureButtons: Set<MouseButton> = []
+  private var stagedScrollChordButtons: Set<MouseButton> = []
   private var suppressUntilAllUp = false
   private var isPassingThrough = false
   private var workspaceNotificationObserver: Any?
@@ -1229,6 +1255,7 @@ class MouseOnlyActionManager {
     guard let button = MouseButton.physicalButton(of: event), watched.contains(button) else { return }
 
     syncButtonStateFromSystem()
+    updateStagedScrollChord(button: button, eventType: event.type)
     switch event.type {
     case .leftMouseDown, .rightMouseDown, .otherMouseDown:
       buttonsDown.insert(button)
@@ -1237,6 +1264,7 @@ class MouseOnlyActionManager {
     default:
       break
     }
+    buttonsDown.formUnion(stagedScrollChordButtons)
 
     switch event.type {
     case .leftMouseDown, .rightMouseDown, .otherMouseDown:
@@ -1418,6 +1446,20 @@ class MouseOnlyActionManager {
     return true
   }
 
+  private func updateStagedScrollChord(button: MouseButton, eventType: CGEventType) {
+    let configuration = ShortcutsManager.shared.loadScrollResizeConfiguration()
+    let isDown = eventType == .leftMouseDown || eventType == .rightMouseDown || eventType == .otherMouseDown
+    let isUp = eventType == .leftMouseUp || eventType == .rightMouseUp || eventType == .otherMouseUp
+    guard isDown || isUp else { return }
+    stagedScrollChordButtons = ScrollResizeInput.stagedChordButtons(
+      current: stagedScrollChordButtons,
+      button: button,
+      isDown: isDown,
+      enabled: configuration.mouseEnabled && PreferencesManager.loadBool(for: .allowStagedScrollResizeChord),
+      requiredButtons: configuration.mouseButton.buttons
+    )
+  }
+
   private func replayPendingDowns() {
     for pending in pendingDowns { postSwiftShiftReplay(pending.event) }
     pendingDowns.removeAll()
@@ -1438,6 +1480,7 @@ class MouseOnlyActionManager {
     suppressUntilAllUp = false
     isPassingThrough = false
     scrollGestureButtons = []
+    stagedScrollChordButtons = []
     buttonsDown = []
   }
 
