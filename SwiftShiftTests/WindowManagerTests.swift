@@ -211,6 +211,7 @@ final class IndependentTriggerTests: XCTestCase {
         )
         XCTAssertTrue(shortcut.mouseCanTriggerIndependently)
         XCTAssertFalse(shortcut.keyboardRequiresMouseButton)
+        XCTAssertEqual(shortcut.keyboardActivationMouseButton, .none)
     }
 
     func testCombinedModeDoesNotCreateMouseOnlyTrigger() {
@@ -223,6 +224,7 @@ final class IndependentTriggerTests: XCTestCase {
         )
         XCTAssertFalse(shortcut.mouseCanTriggerIndependently)
         XCTAssertTrue(shortcut.keyboardRequiresMouseButton)
+        XCTAssertEqual(shortcut.keyboardActivationMouseButton, .middle)
     }
 
     func testMouseOnlyModeRemainsIndependent() {
@@ -234,5 +236,45 @@ final class IndependentTriggerTests: XCTestCase {
             independentTriggers: false
         )
         XCTAssertTrue(shortcut.mouseCanTriggerIndependently)
+    }
+
+    func testIndependentKeyboardCanOptionallyRequireItsOwnClick() {
+        let shortcut = UserShortcut(
+            type: .resize,
+            mouseButton: .middleRight,
+            keyboardEnabled: true,
+            mouseEnabled: true,
+            independentTriggers: true,
+            keyboardMouseButton: .right
+        )
+        XCTAssertTrue(shortcut.keyboardRequiresMouseButton)
+        XCTAssertEqual(shortcut.keyboardActivationMouseButton, .right)
+        XCTAssertEqual(shortcut.mouseButton, .middleRight)
+    }
+
+    func testKeyboardClickDoesNotDependOnMouseTriggerBeingEnabled() {
+        let shortcut = UserShortcut(
+            type: .move,
+            mouseButton: .middle,
+            keyboardEnabled: true,
+            mouseEnabled: false,
+            independentTriggers: true,
+            keyboardMouseButton: .left
+        )
+        XCTAssertFalse(shortcut.mouseCanTriggerIndependently)
+        XCTAssertTrue(shortcut.keyboardRequiresMouseButton)
+        XCTAssertEqual(shortcut.keyboardActivationMouseButton, .left)
+    }
+
+    func testCombinedModeKeepsUsingTheSharedMouseButton() {
+        let shortcut = UserShortcut(
+            type: .resize,
+            mouseButton: .middleRight,
+            keyboardEnabled: true,
+            mouseEnabled: true,
+            independentTriggers: false,
+            keyboardMouseButton: .left
+        )
+        XCTAssertEqual(shortcut.keyboardActivationMouseButton, .middleRight)
     }
 }

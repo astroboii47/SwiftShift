@@ -316,6 +316,10 @@ struct ShortcutView: View {
         independentTriggersRow
       }
 
+      if shortcut.keyboardEnabled && shortcut.independentTriggers {
+        keyboardClickRow
+      }
+
       if shortcut.type == .resize {
         stagedResizeChordRow
       }
@@ -448,6 +452,42 @@ struct ShortcutView: View {
         .toggleStyle(.switch)
         .controlSize(.mini)
         .labelsHidden()
+    }
+  }
+
+  private var keyboardClickRow: some View {
+    LazyVGrid(columns: shortcutRowColumns, spacing: 0) {
+      HStack(spacing: 6) {
+        Image(systemName: "cursorarrow.click")
+          .font(.system(size: 11))
+          .foregroundStyle(.secondary)
+        Text("Keyboard click")
+          .font(.system(size: 11, weight: .medium))
+      }
+
+      LazyVGrid(
+        columns: Array(repeating: GridItem(.flexible(), spacing: 3), count: 4),
+        spacing: 3
+      ) {
+        ForEach([MouseButton.none, .left, .middle, .right], id: \.self) { button in
+          let selected = shortcut.keyboardMouseButton == button
+          Button {
+            shortcut.keyboardMouseButton = button
+            saveShortcut()
+          } label: {
+            Text(keyboardClickTitle(button))
+              .font(.system(size: 8, weight: selected ? .semibold : .regular))
+              .frame(maxWidth: .infinity)
+              .padding(.vertical, 6)
+              .background(Capsule().fill(selected ? Color.teal.opacity(0.2) : Color.primary.opacity(0.05)))
+              .clipShape(Capsule())
+          }
+          .buttonStyle(.plain)
+          .foregroundStyle(selected ? .teal : .secondary)
+          .accessibilityLabel("\(keyboardClickTitle(button)) for keyboard shortcut")
+          .accessibilityValue(selected ? "Selected" : "Not selected")
+        }
+      }
     }
   }
 
@@ -658,6 +698,17 @@ struct ShortcutView: View {
     case .middle: return "circle.fill"
     case .middleRight: return "circle.fill"
     case .none: return ""
+    }
+  }
+
+  private func keyboardClickTitle(_ button: MouseButton) -> String {
+    switch button {
+    case .none: return "None"
+    case .left: return "Left"
+    case .middle: return "Middle"
+    case .right: return "Right"
+    case .both: return "L+R"
+    case .middleRight: return "M+R"
     }
   }
 }

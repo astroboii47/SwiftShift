@@ -325,8 +325,9 @@ struct UserShortcut {
   var keyboardEnabled: Bool
   var mouseEnabled: Bool
   var independentTriggers: Bool
+  var keyboardMouseButton: MouseButton
 
-  init(type: ShortcutType, shortcut: Shortcut? = nil, keyboardShortcut: KeyboardShortcut? = nil, mouseButton: MouseButton, keyboardEnabled: Bool = true, mouseEnabled: Bool = false, independentTriggers: Bool = true) {
+  init(type: ShortcutType, shortcut: Shortcut? = nil, keyboardShortcut: KeyboardShortcut? = nil, mouseButton: MouseButton, keyboardEnabled: Bool = true, mouseEnabled: Bool = false, independentTriggers: Bool = true, keyboardMouseButton: MouseButton = .none) {
     self.type = type
     self.shortcut = shortcut
     self.keyboardShortcut = keyboardShortcut ?? shortcut.map { KeyboardShortcut(shortcut: $0) }
@@ -334,6 +335,7 @@ struct UserShortcut {
     self.keyboardEnabled = keyboardEnabled
     self.mouseEnabled = mouseEnabled
     self.independentTriggers = independentTriggers
+    self.keyboardMouseButton = keyboardMouseButton
   }
 
   var mouseCanTriggerIndependently: Bool {
@@ -341,7 +343,11 @@ struct UserShortcut {
   }
 
   var keyboardRequiresMouseButton: Bool {
-    mouseEnabled && !independentTriggers
+    keyboardActivationMouseButton != .none
+  }
+
+  var keyboardActivationMouseButton: MouseButton {
+    independentTriggers ? keyboardMouseButton : (mouseEnabled ? mouseButton : .none)
   }
 }
 
@@ -515,6 +521,7 @@ class ShortcutsManager {
     UserDefaults.standard.set(userShortcut.keyboardEnabled, forKey: keyboardEnabledKey(for: userShortcut.type))
     UserDefaults.standard.set(userShortcut.mouseEnabled, forKey: mouseEnabledKey(for: userShortcut.type))
     UserDefaults.standard.set(userShortcut.independentTriggers, forKey: independentTriggersKey(for: userShortcut.type))
+    UserDefaults.standard.set(userShortcut.keyboardMouseButton.rawValue, forKey: keyboardMouseButtonKey(for: userShortcut.type))
 
     updateGlobalShortcuts()
     MouseOnlyActionManager.shared.updateSubscriptions()
@@ -582,6 +589,7 @@ class ShortcutsManager {
     let hasSavedMouseTrigger = UserDefaults.standard.object(forKey: mouseEnabledKey(for: type)) != nil
     let keyboardEnabled = loadTriggerBool(forKey: keyboardEnabledKey(for: type), defaultValue: true)
     let independentTriggers = loadTriggerBool(forKey: independentTriggersKey(for: type), defaultValue: true)
+    let keyboardMouseButton = MouseButton.parse(rawValue: UserDefaults.standard.string(forKey: keyboardMouseButtonKey(for: type)))
     let mouseEnabled = loadTriggerBool(
       forKey: mouseEnabledKey(for: type),
       defaultValue: !hasSavedKeyboardTrigger && !hasSavedMouseTrigger && PreferencesManager.loadBool(for: .requireMouseClick) && mouseButton != .none
@@ -591,14 +599,14 @@ class ShortcutsManager {
       do {
         let keyboardShortcut = try JSONDecoder().decode(KeyboardShortcut.self, from: data)
         let shortcut = loadLegacyShortcut(for: type) ?? keyboardShortcut.shortcutRecorderShortcut
-        return UserShortcut(type: type, shortcut: shortcut, keyboardShortcut: keyboardShortcut, mouseButton: mouseButton, keyboardEnabled: keyboardEnabled, mouseEnabled: mouseEnabled, independentTriggers: independentTriggers)
+        return UserShortcut(type: type, shortcut: shortcut, keyboardShortcut: keyboardShortcut, mouseButton: mouseButton, keyboardEnabled: keyboardEnabled, mouseEnabled: mouseEnabled, independentTriggers: independentTriggers, keyboardMouseButton: keyboardMouseButton)
       } catch {
         print("Error decoding shortcut: \(error.localizedDescription)")
       }
     }
 
     if let shortcut = loadLegacyShortcut(for: type) {
-      let migrated = UserShortcut(type: type, shortcut: shortcut, mouseButton: mouseButton, keyboardEnabled: keyboardEnabled, mouseEnabled: mouseEnabled, independentTriggers: independentTriggers)
+      let migrated = UserShortcut(type: type, shortcut: shortcut, mouseButton: mouseButton, keyboardEnabled: keyboardEnabled, mouseEnabled: mouseEnabled, independentTriggers: independentTriggers, keyboardMouseButton: keyboardMouseButton)
 
       if let keyboardShortcut = migrated.keyboardShortcut {
         do {
@@ -613,7 +621,7 @@ class ShortcutsManager {
       return migrated
     }
 
-    return UserShortcut(type: type, mouseButton: mouseButton, keyboardEnabled: keyboardEnabled, mouseEnabled: mouseEnabled, independentTriggers: independentTriggers)
+    return UserShortcut(type: type, mouseButton: mouseButton, keyboardEnabled: keyboardEnabled, mouseEnabled: mouseEnabled, independentTriggers: independentTriggers, keyboardMouseButton: keyboardMouseButton)
   }
 
   func delete(for type: ShortcutType) {
@@ -623,6 +631,7 @@ class ShortcutsManager {
     UserDefaults.standard.removeObject(forKey: keyboardEnabledKey(for: type))
     UserDefaults.standard.removeObject(forKey: mouseEnabledKey(for: type))
     UserDefaults.standard.removeObject(forKey: independentTriggersKey(for: type))
+    UserDefaults.standard.removeObject(forKey: keyboardMouseButtonKey(for: type))
     updateGlobalShortcuts()
     MouseOnlyActionManager.shared.updateSubscriptions()
     NotificationCenter.default.post(name: .shortcutsDidChange, object: type)
@@ -680,6 +689,10 @@ class ShortcutsManager {
 
   private func independentTriggersKey(for type: ShortcutType) -> String {
     "\(type.rawValue)_independentTriggers"
+  }
+
+  private func keyboardMouseButtonKey(for type: ShortcutType) -> String {
+    "\(type.rawValue)_keyboardMouseButton"
   }
 
   private func loadTriggerBool(forKey key: String, defaultValue: Bool) -> Bool {
@@ -957,19 +970,20 @@ class ShortcutsManager {
   }
 
   private func startTracking(_ userShortcut: UserShortcut, _ action: MouseAction) {
-    if !userShortcut.keyboardRequiresMouseButton || userShortcut.mouseButton == .none {
+    let mouseButton = userShortcut.keyboardActivationMouseButton
+    if mouseButton == .none {
       MouseTracker.shared.startTracking(for: action, button: .none)
       return
     }
 
-    if userShortcut.mouseButton.isChord {
-      startTrackingWithChord(userShortcut, action)
+    if mouseButton.isChord {
+      startTrackingWithChord(userShortcut, mouseButton: mouseButton, action)
       return
     }
 
-    guard let downEvent = userShortcut.mouseButton.downEventType,
-          let dragEvent = userShortcut.mouseButton.dragEventType,
-          let upEvent = userShortcut.mouseButton.upEventType
+    guard let downEvent = mouseButton.downEventType,
+          let dragEvent = mouseButton.dragEventType,
+          let upEvent = mouseButton.upEventType
     else { return }
     let downKey = "\(action.rawValue)_mouseDown"
     let dragKey = "\(action.rawValue)_mouseDrag"
@@ -987,7 +1001,7 @@ class ShortcutsManager {
       to: .cgEvents(downEvent),
       using: { [weak self] event in
         guard let self = self, self.activeShortcuts[userShortcut.type] == true else { return }
-        guard userShortcut.mouseButton.matches(event) else { return }
+        guard mouseButton.matches(event) else { return }
         if isSwiftShiftReplay(event) { return }
         guard self.isShortcutStillPressed(userShortcut) else {
           self.stopTracking(userShortcut, action)
@@ -1005,14 +1019,14 @@ class ShortcutsManager {
       to: .cgEvents(dragEvent),
       using: { [weak self] event in
         guard let self = self, self.activeShortcuts[userShortcut.type] == true else { return }
-        guard userShortcut.mouseButton.matches(event) else { return }
+        guard mouseButton.matches(event) else { return }
         if isSwiftShiftReplay(event) { return }
         guard self.isShortcutStillPressed(userShortcut) else { return }
         guard pendingDown != nil, !didStartTracking else { return }
         let dx = event.location.x - pendingLocation.x
         let dy = event.location.y - pendingLocation.y
         guard hypot(dx, dy) > swiftShiftClickDragThreshold else { return }
-        MouseTracker.shared.startTracking(for: action, button: userShortcut.mouseButton)
+        MouseTracker.shared.startTracking(for: action, button: mouseButton)
         if MouseTracker.shared.isActivelyTracking(for: action) {
           didStartTracking = true
         } else if let pending = pendingDown {
@@ -1026,7 +1040,7 @@ class ShortcutsManager {
       to: .cgEvents(upEvent),
       using: { [weak self] event in
         guard let self = self, self.activeShortcuts[userShortcut.type] == true else { return }
-        guard userShortcut.mouseButton.matches(event) else { return }
+        guard mouseButton.matches(event) else { return }
         if isSwiftShiftReplay(event) { return }
         guard self.isShortcutStillPressed(userShortcut) else {
           self.stopTracking(userShortcut, action)
@@ -1049,8 +1063,8 @@ class ShortcutsManager {
     mouseSubscriptions.insert(upKey)
   }
 
-  private func startTrackingWithChord(_ userShortcut: UserShortcut, _ action: MouseAction) {
-    let chord = userShortcut.mouseButton.buttons
+  private func startTrackingWithChord(_ userShortcut: UserShortcut, mouseButton: MouseButton, _ action: MouseAction) {
+    let chord = mouseButton.buttons
     let pair = chord.sorted { $0.rawValue < $1.rawValue }
     guard pair.count == 2,
           let downA = pair[0].downEventType, let downB = pair[1].downEventType,
@@ -1085,7 +1099,7 @@ class ShortcutsManager {
 
         if chord.allSatisfy({ isDown[$0] == true }) && !isMouseTracking {
           isMouseTracking = true
-          MouseTracker.shared.startTracking(for: action, button: userShortcut.mouseButton)
+          MouseTracker.shared.startTracking(for: action, button: mouseButton)
         }
       })
 
