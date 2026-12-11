@@ -312,14 +312,6 @@ struct ShortcutView: View {
         mouseRow
       }
 
-      if configuration.keyboardEnabled && configuration.mouseEnabled {
-        independentTriggersRow
-      }
-
-      if configuration.keyboardEnabled && configuration.independentTriggers {
-        keyboardClickRow
-      }
-
       if shortcut.keyboardEnabled && shortcut.mouseEnabled {
         independentTriggersRow
       }
@@ -748,6 +740,14 @@ struct ScrollResizeShortcutView: View {
       VStack(spacing: 6) {
         keyboardRow
         mouseRow
+      }
+
+      if configuration.keyboardEnabled && configuration.mouseEnabled {
+        independentTriggersRow
+      }
+
+      if configuration.keyboardEnabled && configuration.independentTriggers {
+        keyboardClickRow
       }
 
       HStack(spacing: 8) {
