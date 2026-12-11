@@ -413,6 +413,8 @@ class ShortcutsManager {
   private var workspaceNotificationObserver: Any?
   private var systemEventObservers: [Any] = []
   private(set) var isScrollResizeKeyboardActive = false
+  private var scrollResizeResumeWorkItem: DispatchWorkItem?
+  private var shortcutsSuspendedForScrollResize: Set<ShortcutType> = []
   var hasActiveShortcut: Bool {
     activeShortcuts.values.contains(true)
   }
@@ -511,6 +513,9 @@ class ShortcutsManager {
 
   private func handleSpaceChange() {
     isScrollResizeKeyboardActive = false
+    scrollResizeResumeWorkItem?.cancel()
+    scrollResizeResumeWorkItem = nil
+    shortcutsSuspendedForScrollResize.removeAll()
     for type in ShortcutType.allCases where activeShortcuts[type] == true {
       let action: MouseAction = type == .move ? .move : .resize
       if let loaded = load(for: type) {
@@ -524,6 +529,9 @@ class ShortcutsManager {
   }
 
   func cleanupAllShortcuts() {
+    scrollResizeResumeWorkItem?.cancel()
+    scrollResizeResumeWorkItem = nil
+    shortcutsSuspendedForScrollResize.removeAll()
     for type in ShortcutType.allCases {
       if activeShortcuts[type] == true {
         let action = type == .move ? MouseAction.move : MouseAction.resize
@@ -963,6 +971,9 @@ class ShortcutsManager {
   }
 
   private func updateGlobalShortcuts() {
+    scrollResizeResumeWorkItem?.cancel()
+    scrollResizeResumeWorkItem = nil
+    shortcutsSuspendedForScrollResize.removeAll()
     clearActionsAndMonitors()
     isScrollResizeKeyboardActive = false
 
@@ -1003,21 +1014,70 @@ class ShortcutsManager {
         triggerActive: self.isScrollResizeKeyboardActive,
         vertical: vertical,
         horizontal: horizontal,
-        hasBlockingShortcut: self.hasActiveShortcut
+        hasBlockingShortcut: false
       ) else { return }
       if scrollEvent.momentumPhase != [] {
         if MouseTracker.shared.isScrollResizing { event.cancel() }
         return
       }
+      self.suspendConflictingModifierShortcutsForScrollResize()
       let steps = ScrollResizeInput.steps(
         vertical: vertical,
         precise: scrollEvent.hasPreciseScrollingDeltas,
         directionInvertedFromDevice: scrollEvent.isDirectionInvertedFromDevice,
         inverted: PreferencesManager.loadBool(for: .invertScrollResize)
       )
-      if MouseTracker.shared.resizeWithScroll(at: event.location, delta: steps) { event.cancel() }
+      if MouseTracker.shared.resizeWithScroll(at: event.location, delta: steps) {
+        self.scheduleSuspendedShortcutResume()
+        event.cancel()
+      } else {
+        self.scheduleSuspendedShortcutResume(delay: 0)
+      }
     })
     mouseSubscriptions.insert(key)
+  }
+
+  /// A modifier-only Move/Resize shortcut may intentionally share the same keys as
+  /// Scroll Resize (for example Control). Scrolling temporarily yields the window
+  /// tracker to Scroll Resize, then restores it if the modifier is still held.
+  private func suspendConflictingModifierShortcutsForScrollResize() {
+    for type in ShortcutType.allCases where activeShortcuts[type] == true {
+      guard let shortcut = load(for: type),
+            shortcut.keyboardEnabled,
+            shortcut.keyboardShortcut?.isModifierOnly == true,
+            shortcut.keyboardActivationMouseButton == .none,
+            isShortcutStillPressed(shortcut)
+      else { continue }
+      let action: MouseAction = type == .move ? .move : .resize
+      guard MouseTracker.shared.isActivelyTracking(for: action) else { continue }
+      MouseTracker.shared.stopTracking(for: action)
+      shortcutsSuspendedForScrollResize.insert(type)
+    }
+  }
+
+  private func scheduleSuspendedShortcutResume(delay: TimeInterval = 0.36) {
+    guard !shortcutsSuspendedForScrollResize.isEmpty else { return }
+    scrollResizeResumeWorkItem?.cancel()
+    let workItem = DispatchWorkItem { [weak self] in
+      guard let self = self else { return }
+      if MouseTracker.shared.isScrollResizing {
+        self.scheduleSuspendedShortcutResume()
+        return
+      }
+      let suspended = self.shortcutsSuspendedForScrollResize
+      self.shortcutsSuspendedForScrollResize.removeAll()
+      self.scrollResizeResumeWorkItem = nil
+      for type in suspended where self.activeShortcuts[type] == true {
+        guard let shortcut = self.load(for: type),
+              shortcut.keyboardShortcut?.isModifierOnly == true,
+              shortcut.keyboardActivationMouseButton == .none,
+              self.isShortcutStillPressed(shortcut)
+        else { continue }
+        self.startTracking(shortcut, type == .move ? .move : .resize)
+      }
+    }
+    scrollResizeResumeWorkItem = workItem
+    DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: workItem)
   }
 
   private func startTracking(_ userShortcut: UserShortcut, _ action: MouseAction) {
