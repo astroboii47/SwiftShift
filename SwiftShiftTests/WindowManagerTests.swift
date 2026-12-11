@@ -134,6 +134,60 @@ final class ScrollResizeTests: XCTestCase {
         XCTAssertFalse(ScrollResizeInput.shouldResize(triggerActive: true, vertical: 1, horizontal: 0, hasBlockingShortcut: true))
     }
 
+    func testIndependentScrollResizeAcceptsKeyboardOrMousePath() {
+        let configuration = ScrollResizeConfiguration(
+            keyboardShortcut: KeyboardShortcut(keyCode: nil, modifierFlags: [.control]),
+            mouseButton: .middleRight,
+            keyboardEnabled: true,
+            mouseEnabled: true,
+            independentTriggers: true,
+            keyboardMouseButton: .right
+        )
+
+        XCTAssertTrue(configuration.mouseCanTriggerIndependently)
+        XCTAssertEqual(
+            configuration.matchingScrollButtons(buttonsDown: [.right], keyboardActive: true),
+            [.right]
+        )
+        XCTAssertEqual(
+            configuration.matchingScrollButtons(buttonsDown: [.middle, .right], keyboardActive: false),
+            [.middle, .right]
+        )
+    }
+
+    func testIndependentScrollResizeKeyboardCanUseScrollWithoutClick() {
+        let configuration = ScrollResizeConfiguration(
+            keyboardShortcut: KeyboardShortcut(keyCode: nil, modifierFlags: [.control]),
+            mouseButton: .middle,
+            keyboardEnabled: true,
+            mouseEnabled: true,
+            independentTriggers: true,
+            keyboardMouseButton: .none
+        )
+
+        XCTAssertEqual(configuration.keyboardActivationMouseButton, .none)
+        XCTAssertEqual(configuration.watchedMouseButtons, [.middle])
+    }
+
+    func testCombinedScrollResizeRequiresKeyboardAndSharedMouseButtons() {
+        let configuration = ScrollResizeConfiguration(
+            keyboardShortcut: KeyboardShortcut(keyCode: nil, modifierFlags: [.control]),
+            mouseButton: .middleRight,
+            keyboardEnabled: true,
+            mouseEnabled: true,
+            independentTriggers: false,
+            keyboardMouseButton: .left
+        )
+
+        XCTAssertFalse(configuration.mouseCanTriggerIndependently)
+        XCTAssertEqual(configuration.keyboardActivationMouseButton, .middleRight)
+        XCTAssertNil(configuration.matchingScrollButtons(buttonsDown: [.middle, .right], keyboardActive: false))
+        XCTAssertEqual(
+            configuration.matchingScrollButtons(buttonsDown: [.middle, .right], keyboardActive: true),
+            [.middle, .right]
+        )
+    }
+
     func testScrollDeltaNormalization() {
         XCTAssertEqual(ScrollResizeInput.steps(vertical: 3, precise: false, directionInvertedFromDevice: false), 1)
         XCTAssertEqual(ScrollResizeInput.steps(vertical: -3, precise: false, directionInvertedFromDevice: false), -1)

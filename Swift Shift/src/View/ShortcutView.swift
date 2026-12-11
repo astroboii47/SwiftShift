@@ -312,6 +312,14 @@ struct ShortcutView: View {
         mouseRow
       }
 
+      if configuration.keyboardEnabled && configuration.mouseEnabled {
+        independentTriggersRow
+      }
+
+      if configuration.keyboardEnabled && configuration.independentTriggers {
+        keyboardClickRow
+      }
+
       if shortcut.keyboardEnabled && shortcut.mouseEnabled {
         independentTriggersRow
       }
@@ -854,6 +862,69 @@ struct ScrollResizeShortcutView: View {
     [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 0)]
   }
 
+  private var independentTriggersRow: some View {
+    HStack(spacing: 8) {
+      Image(systemName: "arrow.triangle.branch")
+        .font(.system(size: 11))
+        .foregroundStyle(.secondary)
+        .frame(width: 18)
+      VStack(alignment: .leading, spacing: 1) {
+        Text("Independent triggers")
+          .font(.system(size: 11, weight: .medium))
+        Text("Keyboard or mouse can activate scroll resize")
+          .font(.system(size: 9))
+          .foregroundStyle(.tertiary)
+      }
+      Spacer()
+      Toggle("", isOn: Binding(
+        get: { configuration.independentTriggers },
+        set: { enabled in
+          configuration.independentTriggers = enabled
+          saveConfiguration()
+        }
+      ))
+        .toggleStyle(.switch)
+        .controlSize(.mini)
+        .labelsHidden()
+    }
+  }
+
+  private var keyboardClickRow: some View {
+    LazyVGrid(columns: rowColumns, spacing: 0) {
+      HStack(spacing: 6) {
+        Image(systemName: "cursorarrow.click")
+          .font(.system(size: 11))
+          .foregroundStyle(.secondary)
+        Text("Keyboard click")
+          .font(.system(size: 11, weight: .medium))
+      }
+
+      LazyVGrid(
+        columns: Array(repeating: GridItem(.flexible(), spacing: 3), count: 4),
+        spacing: 3
+      ) {
+        ForEach([MouseButton.none, .left, .middle, .right], id: \.self) { button in
+          let selected = configuration.keyboardMouseButton == button
+          Button {
+            configuration.keyboardMouseButton = button
+            saveConfiguration()
+          } label: {
+            Text(keyboardClickTitle(button))
+              .font(.system(size: 8, weight: selected ? .semibold : .regular))
+              .frame(maxWidth: .infinity)
+              .padding(.vertical, 6)
+              .background(Capsule().fill(selected ? Color.teal.opacity(0.2) : Color.primary.opacity(0.05)))
+              .clipShape(Capsule())
+          }
+          .buttonStyle(.plain)
+          .foregroundStyle(selected ? .teal : .secondary)
+          .accessibilityLabel("\(keyboardClickTitle(button)) for keyboard shortcut")
+          .accessibilityValue(selected ? "Selected" : "Not selected")
+        }
+      }
+    }
+  }
+
   private var errorToast: some View {
     HStack(spacing: 6) {
       Image(systemName: "exclamationmark.triangle.fill")
@@ -897,6 +968,17 @@ struct ScrollResizeShortcutView: View {
     configuration.mouseButton = next
     configuration.mouseEnabled = next != .none
     saveConfiguration()
+  }
+
+  private func keyboardClickTitle(_ button: MouseButton) -> String {
+    switch button {
+    case .none: return "None"
+    case .left: return "Left"
+    case .middle: return "Middle"
+    case .right: return "Right"
+    case .both: return "L+R"
+    case .middleRight: return "M+R"
+    }
   }
 
   private func showTriggerError(_ message: String, on trigger: TriggerKind) {
