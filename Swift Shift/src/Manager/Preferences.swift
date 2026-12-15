@@ -46,6 +46,7 @@ enum PreferenceKey: String {
     case showMenuBarIcon = "showMenuBarIcon"
     case useQuadrants = "useQuadrants"
     case snapToWindows = "snapToWindows"
+    case tileAtScreenEdges = "tileAtScreenEdges"
     case resizeWithOptionScroll = "resizeWithOptionScroll"
     case scrollResizeTrigger = "scrollResizeTrigger"
     case invertScrollResize = "invertScrollResize"

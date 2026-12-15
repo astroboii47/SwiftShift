@@ -4,6 +4,120 @@ enum MouseAction: String { case move, resize, none }
 enum Quadrant { case topLeft, top, topRight, left, center, right, bottomLeft, bottom, bottomRight }
 private enum MouseLocationCoordinateSpace { case appKit, coreGraphics }
 
+enum EdgeTileZone: Equatable {
+    case fill, left, right, topLeft, topRight, bottomLeft, bottomRight
+}
+
+enum EdgeTilingGeometry {
+    static let edgeThreshold: CGFloat = 6
+    static let maximumCornerSpan: CGFloat = 180
+
+    static func zone(at point: NSPoint, in screenFrame: CGRect) -> EdgeTileZone? {
+        guard screenFrame.width > 0, screenFrame.height > 0 else { return nil }
+        let atLeft = point.x <= screenFrame.minX + edgeThreshold
+        let atRight = point.x >= screenFrame.maxX - edgeThreshold
+        let atTop = point.y >= screenFrame.maxY - edgeThreshold
+        let atBottom = point.y <= screenFrame.minY + edgeThreshold
+        let cornerSpan = min(maximumCornerSpan, min(screenFrame.width, screenFrame.height) * 0.25)
+        let nearLeft = point.x <= screenFrame.minX + cornerSpan
+        let nearRight = point.x >= screenFrame.maxX - cornerSpan
+        let nearTop = point.y >= screenFrame.maxY - cornerSpan
+        let nearBottom = point.y <= screenFrame.minY + cornerSpan
+
+        if atLeft {
+            if nearTop { return .topLeft }
+            if nearBottom { return .bottomLeft }
+            return .left
+        }
+        if atRight {
+            if nearTop { return .topRight }
+            if nearBottom { return .bottomRight }
+            return .right
+        }
+        if atTop {
+            if nearLeft { return .topLeft }
+            if nearRight { return .topRight }
+            return .fill
+        }
+        if atBottom {
+            if nearLeft { return .bottomLeft }
+            if nearRight { return .bottomRight }
+        }
+        return nil
+    }
+
+    static func targetFrame(for zone: EdgeTileZone, in visibleFrame: CGRect) -> CGRect {
+        let halfWidth = floor(visibleFrame.width / 2)
+        let halfHeight = floor(visibleFrame.height / 2)
+        switch zone {
+        case .fill:
+            return visibleFrame
+        case .left:
+            return CGRect(x: visibleFrame.minX, y: visibleFrame.minY, width: halfWidth, height: visibleFrame.height)
+        case .right:
+            return CGRect(x: visibleFrame.minX + halfWidth, y: visibleFrame.minY,
+                          width: visibleFrame.width - halfWidth, height: visibleFrame.height)
+        case .topLeft:
+            return CGRect(x: visibleFrame.minX, y: visibleFrame.minY + halfHeight,
+                          width: halfWidth, height: visibleFrame.height - halfHeight)
+        case .topRight:
+            return CGRect(x: visibleFrame.minX + halfWidth, y: visibleFrame.minY + halfHeight,
+                          width: visibleFrame.width - halfWidth, height: visibleFrame.height - halfHeight)
+        case .bottomLeft:
+            return CGRect(x: visibleFrame.minX, y: visibleFrame.minY, width: halfWidth, height: halfHeight)
+        case .bottomRight:
+            return CGRect(x: visibleFrame.minX + halfWidth, y: visibleFrame.minY,
+                          width: visibleFrame.width - halfWidth, height: halfHeight)
+        }
+    }
+
+    static func accessibilityFrame(fromAppKit frame: CGRect, mainScreenHeight: CGFloat) -> CGRect {
+        CGRect(x: frame.minX, y: mainScreenHeight - frame.maxY, width: frame.width, height: frame.height)
+    }
+}
+
+private final class EdgeTilePreviewView: NSView {
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        let rect = bounds.insetBy(dx: 1.5, dy: 1.5)
+        let path = NSBezierPath(roundedRect: rect, xRadius: 10, yRadius: 10)
+        NSColor.controlAccentColor.withAlphaComponent(0.20).setFill()
+        path.fill()
+        NSColor.controlAccentColor.withAlphaComponent(0.78).setStroke()
+        path.lineWidth = 2
+        path.stroke()
+    }
+}
+
+private final class EdgeTilePreview {
+    private lazy var panel: NSPanel = {
+        let panel = NSPanel(
+            contentRect: .zero,
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: true
+        )
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
+        panel.ignoresMouseEvents = true
+        panel.level = .floating
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        panel.contentView = EdgeTilePreviewView(frame: .zero)
+        return panel
+    }()
+
+    func show(frame: CGRect) {
+        let previewFrame = frame.insetBy(dx: 5, dy: 5)
+        panel.setFrame(previewFrame, display: true)
+        panel.orderFrontRegardless()
+    }
+
+    func hide() {
+        if panel.isVisible { panel.orderOut(nil) }
+    }
+}
+
 enum ScrollResizeGeometry {
     static let scalePerStep: CGFloat = 1.0625
     static let minimumSize = CGSize(width: 160, height: 100)
@@ -47,6 +161,11 @@ class MouseTracker {
     private var scrollResizeDelta: CGFloat = 0
     private var scrollResizeAnchor: NSPoint?
     private(set) var isScrollResizing = false
+    private let edgeTilePreview = EdgeTilePreview()
+    private var edgeTilingEnabled = false
+    private var edgeTileTarget: CGRect?
+    private var edgeTileZone: EdgeTileZone?
+    private var edgeTilePreviewFrame: CGRect?
     private init() { registerForSpaceChangeNotifications() }
     deinit { unregisterForSpaceChangeNotifications() }
     private func registerForSpaceChangeNotifications() {
@@ -79,7 +198,11 @@ class MouseTracker {
         // Apply the final pending move/resize while Enhanced UI is still disabled (fast path),
         // then restore the attribute, then run the remaining cleanup.
         flushQueuedExternalMouseUpdate(); flushPendingMouseUpdate()
+        if action == .move, let target = edgeTileTarget {
+            AXWindowWriter.shared.requestResize(origin: target.origin, size: target.size)
+        }
         AXWindowWriter.shared.endGesture()
+        edgeTilePreview.hide()
         restoreEnhancedUIForTrackedApp()
         invalidateTrackingTimer(); scrollResizeTimer?.invalidate(); scrollResizeTimer = nil
         removeMouseEventMonitor(); resetTrackingVariables(); clearQueuedExternalMouseUpdate(); isTracking = false
@@ -154,6 +277,10 @@ class MouseTracker {
     }
     func forceResetTracking() {
         guard currentAction != .none, let window = trackedWindow else { return }
+        edgeTileTarget = nil
+        edgeTileZone = nil
+        edgeTilePreviewFrame = nil
+        edgeTilePreview.hide()
         // Wait out any in-flight background write first, so the geometry read
         // below reflects everything actually applied to the window.
         AXWindowWriter.shared.synchronize()
@@ -177,6 +304,10 @@ class MouseTracker {
         trackedWindowIsFocused = false; currentAction = action; initialMouseLocation = mouseLocation
         trackedWindow = currentWindow; initialWindowLocation = WindowManager.getPosition(window: currentWindow)
         windowSize = WindowManager.getSize(window: currentWindow); pendingMouseLocation = nil
+        edgeTilingEnabled = action == .move && PreferencesManager.loadBool(for: .tileAtScreenEdges, defaultValue: true)
+        edgeTileTarget = nil
+        edgeTileZone = nil
+        edgeTilePreviewFrame = nil
         snapRects = PreferencesManager.loadBool(for: .snapToWindows, defaultValue: true)
             ? WindowManager.getVisibleWindowRects(excluding: currentWindow)
             : []
@@ -301,11 +432,52 @@ class MouseTracker {
     }
     private func moveWindowBasedOnMouseLocation(_ loc: NSPoint) {
         guard let im = initialMouseLocation, let iw = initialWindowLocation, trackedWindow != nil else { return }
+        updateEdgeTilingPreview()
         let dx = loc.x - im.x, dy = loc.y - im.y
         let newY = mouseLocationCoordinateSpace == .coreGraphics ? iw.y + dy : iw.y - dy
         var newO = NSPoint(x: iw.x + dx, y: newY)
         if let size = windowSize { newO = snappedOrigin(forMoving: CGRect(origin: newO, size: size)) }
         AXWindowWriter.shared.requestMove(to: newO)
+    }
+
+    private func updateEdgeTilingPreview() {
+        guard edgeTilingEnabled else {
+            edgeTileTarget = nil
+            edgeTileZone = nil
+            edgeTilePreviewFrame = nil
+            edgeTilePreview.hide()
+            return
+        }
+        let pointer = NSEvent.mouseLocation
+        guard let screen = screen(containing: pointer),
+              let zone = EdgeTilingGeometry.zone(at: pointer, in: screen.frame) else {
+            edgeTileTarget = nil
+            edgeTileZone = nil
+            edgeTilePreviewFrame = nil
+            edgeTilePreview.hide()
+            return
+        }
+        let appKitTarget = EdgeTilingGeometry.targetFrame(for: zone, in: screen.visibleFrame)
+        let mainHeight = CGDisplayBounds(CGMainDisplayID()).height
+        edgeTileTarget = EdgeTilingGeometry.accessibilityFrame(fromAppKit: appKitTarget, mainScreenHeight: mainHeight)
+        if edgeTileZone != zone || edgeTilePreviewFrame != appKitTarget {
+            edgeTileZone = zone
+            edgeTilePreviewFrame = appKitTarget
+            edgeTilePreview.show(frame: appKitTarget)
+        }
+    }
+
+    private func screen(containing point: NSPoint) -> NSScreen? {
+        if let exact = NSScreen.screens.first(where: { NSMouseInRect(point, $0.frame, false) }) { return exact }
+        return NSScreen.screens.min { lhs, rhs in
+            distanceSquared(from: point, to: lhs.frame) < distanceSquared(from: point, to: rhs.frame)
+        }
+    }
+
+    private func distanceSquared(from point: NSPoint, to rect: CGRect) -> CGFloat {
+        let dx = max(max(rect.minX - point.x, 0), point.x - rect.maxX)
+        let dy = max(max(rect.minY - point.y, 0), point.y - rect.maxY)
+        return dx * dx + dy * dy
     }
     private func resizeWindowBasedOnMouseLocation(_ loc: NSPoint) {
         guard let s = windowSize, let im = initialMouseLocation, let iw = initialWindowLocation, trackedWindow != nil else { return }
@@ -385,7 +557,7 @@ class MouseTracker {
     }
     private func invalidateTrackingTimer() { trackingTimer?.invalidate(); trackingTimer = nil }
     private func removeMouseEventMonitor() { if let m = mouseEventMonitor { NSEvent.removeMonitor(m); mouseEventMonitor = nil } }
-    private func resetTrackingVariables() { pendingMouseLocation = nil; snapRects = []; trackedWindow = nil; initialMouseLocation = nil; initialWindowLocation = nil; currentAction = .none; quadrant = nil; windowSize = nil; mouseLocationCoordinateSpace = .appKit; isScrollResizing = false; scrollResizeDelta = 0; scrollResizeAnchor = nil }
+    private func resetTrackingVariables() { pendingMouseLocation = nil; snapRects = []; trackedWindow = nil; initialMouseLocation = nil; initialWindowLocation = nil; currentAction = .none; quadrant = nil; windowSize = nil; mouseLocationCoordinateSpace = .appKit; isScrollResizing = false; scrollResizeDelta = 0; scrollResizeAnchor = nil; edgeTilingEnabled = false; edgeTileTarget = nil; edgeTileZone = nil; edgeTilePreviewFrame = nil }
     func pauseTracking() { isTracking = false }
     func resumeTracking() { if currentAction != .none && trackedWindow != nil { isTracking = true } }
     private func checkForKeyPresses() -> Bool {

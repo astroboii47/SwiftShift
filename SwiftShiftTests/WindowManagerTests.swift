@@ -199,6 +199,35 @@ final class ScrollResizeTests: XCTestCase {
     }
 }
 
+final class EdgeTilingGeometryTests: XCTestCase {
+    private let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
+
+    func testScreenEdgesAndCornersSelectNativeStyleZones() {
+        XCTAssertEqual(EdgeTilingGeometry.zone(at: CGPoint(x: 0, y: 450), in: screen), .left)
+        XCTAssertEqual(EdgeTilingGeometry.zone(at: CGPoint(x: 1440, y: 450), in: screen), .right)
+        XCTAssertEqual(EdgeTilingGeometry.zone(at: CGPoint(x: 720, y: 900), in: screen), .fill)
+        XCTAssertEqual(EdgeTilingGeometry.zone(at: CGPoint(x: 0, y: 900), in: screen), .topLeft)
+        XCTAssertEqual(EdgeTilingGeometry.zone(at: CGPoint(x: 1440, y: 0), in: screen), .bottomRight)
+        XCTAssertNil(EdgeTilingGeometry.zone(at: CGPoint(x: 720, y: 0), in: screen))
+        XCTAssertNil(EdgeTilingGeometry.zone(at: CGPoint(x: 720, y: 450), in: screen))
+    }
+
+    func testTileTargetsUseVisibleDesktop() {
+        let visible = CGRect(x: 0, y: 50, width: 1400, height: 820)
+        XCTAssertEqual(EdgeTilingGeometry.targetFrame(for: .fill, in: visible), visible)
+        XCTAssertEqual(EdgeTilingGeometry.targetFrame(for: .left, in: visible), CGRect(x: 0, y: 50, width: 700, height: 820))
+        XCTAssertEqual(EdgeTilingGeometry.targetFrame(for: .topRight, in: visible), CGRect(x: 700, y: 460, width: 700, height: 410))
+    }
+
+    func testAppKitTargetConvertsToAccessibilityCoordinates() {
+        let appKit = CGRect(x: 10, y: 450, width: 500, height: 400)
+        XCTAssertEqual(
+            EdgeTilingGeometry.accessibilityFrame(fromAppKit: appKit, mainScreenHeight: 900),
+            CGRect(x: 10, y: 50, width: 500, height: 400)
+        )
+    }
+}
+
 final class MouseChordTests: XCTestCase {
     func testStagedMiddleThenRightChordSurvivesMissingHIDState() {
         let required: Set<MouseButton> = [.middle, .right]
