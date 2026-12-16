@@ -226,6 +226,16 @@ final class EdgeTilingGeometryTests: XCTestCase {
             CGRect(x: 10, y: 50, width: 500, height: 400)
         )
     }
+
+    func testCoreGraphicsPointerConvertsToAppKitCoordinates() {
+        XCTAssertEqual(
+            EdgeTilingGeometry.appKitPoint(
+                fromCoreGraphics: CGPoint(x: 720, y: 4),
+                mainScreenHeight: 900
+            ),
+            CGPoint(x: 720, y: 896)
+        )
+    }
 }
 
 final class MouseChordTests: XCTestCase {

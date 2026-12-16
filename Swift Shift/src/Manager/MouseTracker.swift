@@ -74,6 +74,10 @@ enum EdgeTilingGeometry {
     static func accessibilityFrame(fromAppKit frame: CGRect, mainScreenHeight: CGFloat) -> CGRect {
         CGRect(x: frame.minX, y: mainScreenHeight - frame.maxY, width: frame.width, height: frame.height)
     }
+
+    static func appKitPoint(fromCoreGraphics point: NSPoint, mainScreenHeight: CGFloat) -> NSPoint {
+        NSPoint(x: point.x, y: mainScreenHeight - point.y)
+    }
 }
 
 private final class EdgeTilePreviewView: NSView {
@@ -432,7 +436,7 @@ class MouseTracker {
     }
     private func moveWindowBasedOnMouseLocation(_ loc: NSPoint) {
         guard let im = initialMouseLocation, let iw = initialWindowLocation, trackedWindow != nil else { return }
-        updateEdgeTilingPreview()
+        updateEdgeTilingPreview(at: loc)
         let dx = loc.x - im.x, dy = loc.y - im.y
         let newY = mouseLocationCoordinateSpace == .coreGraphics ? iw.y + dy : iw.y - dy
         var newO = NSPoint(x: iw.x + dx, y: newY)
@@ -440,7 +444,7 @@ class MouseTracker {
         AXWindowWriter.shared.requestMove(to: newO)
     }
 
-    private func updateEdgeTilingPreview() {
+    private func updateEdgeTilingPreview(at dragLocation: NSPoint) {
         guard edgeTilingEnabled else {
             edgeTileTarget = nil
             edgeTileZone = nil
@@ -448,7 +452,17 @@ class MouseTracker {
             edgeTilePreview.hide()
             return
         }
-        let pointer = NSEvent.mouseLocation
+        let mainHeight = CGDisplayBounds(CGMainDisplayID()).height
+        let pointer: NSPoint
+        switch mouseLocationCoordinateSpace {
+        case .appKit:
+            pointer = dragLocation
+        case .coreGraphics:
+            pointer = EdgeTilingGeometry.appKitPoint(
+                fromCoreGraphics: dragLocation,
+                mainScreenHeight: mainHeight
+            )
+        }
         guard let screen = screen(containing: pointer),
               let zone = EdgeTilingGeometry.zone(at: pointer, in: screen.frame) else {
             edgeTileTarget = nil
@@ -458,7 +472,6 @@ class MouseTracker {
             return
         }
         let appKitTarget = EdgeTilingGeometry.targetFrame(for: zone, in: screen.visibleFrame)
-        let mainHeight = CGDisplayBounds(CGMainDisplayID()).height
         edgeTileTarget = EdgeTilingGeometry.accessibilityFrame(fromAppKit: appKitTarget, mainScreenHeight: mainHeight)
         if edgeTileZone != zone || edgeTilePreviewFrame != appKitTarget {
             edgeTileZone = zone
