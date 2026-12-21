@@ -265,26 +265,60 @@ final class EdgeTilingGeometryTests: XCTestCase {
 
 final class TrackpadGestureInputTests: XCTestCase {
     func testDecodesActiveThreeFingerSampleFromStableFirstContactFields() {
-        var bytes = [UInt8](repeating: 0, count: 96)
+        var bytes = [UInt8](repeating: 0, count: TrackpadGestureInput.touchStride * 3)
         bytes.withUnsafeMutableBytes { raw in
-            raw.storeBytes(of: Int32(4), toByteOffset: 20, as: Int32.self)
-            raw.storeBytes(of: Float(0.25), toByteOffset: 32, as: Float.self)
-            raw.storeBytes(of: Float(0.75), toByteOffset: 36, as: Float.self)
+            for index in 0..<3 {
+                let base = index * TrackpadGestureInput.touchStride
+                raw.storeBytes(of: Int32(4), toByteOffset: base + 20, as: Int32.self)
+                raw.storeBytes(of: Float(0.2 + Float(index) * 0.1), toByteOffset: base + 32, as: Float.self)
+                raw.storeBytes(of: Float(0.6 + Float(index) * 0.1), toByteOffset: base + 36, as: Float.self)
+                raw.storeBytes(of: Float(0.5), toByteOffset: base + 48, as: Float.self)
+            }
         }
-        let point = bytes.withUnsafeBytes {
+        let sample = bytes.withUnsafeBytes {
             TrackpadGestureInput.activeThreeFingerSample(touches: $0.baseAddress, touchCount: 3)
         }
-        guard let point else { return XCTFail("Expected an active three-finger sample") }
-        XCTAssertEqual(point.x, 0.25, accuracy: 0.0001)
-        XCTAssertEqual(point.y, 0.75, accuracy: 0.0001)
+        guard let sample else { return XCTFail("Expected an active three-finger sample") }
+        XCTAssertEqual(sample.position.x, 0.3, accuracy: 0.0001)
+        XCTAssertEqual(sample.position.y, 0.7, accuracy: 0.0001)
+        XCTAssertFalse(sample.isForcePressed)
+    }
+
+    func testDetectsForceTouchFromRawStateOrContactSize() {
+        var bytes = [UInt8](repeating: 0, count: TrackpadGestureInput.touchStride * 3)
+        bytes.withUnsafeMutableBytes { raw in
+            for index in 0..<3 {
+                let base = index * TrackpadGestureInput.touchStride
+                raw.storeBytes(of: Int32(index == 1 ? 5 : 4), toByteOffset: base + 20, as: Int32.self)
+                raw.storeBytes(of: Float(0.5), toByteOffset: base + 32, as: Float.self)
+                raw.storeBytes(of: Float(0.5), toByteOffset: base + 36, as: Float.self)
+                raw.storeBytes(of: Float(0.5), toByteOffset: base + 48, as: Float.self)
+            }
+        }
+        let stateSample = bytes.withUnsafeBytes {
+            TrackpadGestureInput.activeThreeFingerSample(touches: $0.baseAddress, touchCount: 3)
+        }
+        XCTAssertEqual(stateSample?.isForcePressed, true)
+
+        bytes.withUnsafeMutableBytes { raw in
+            raw.storeBytes(of: Int32(4), toByteOffset: TrackpadGestureInput.touchStride + 20, as: Int32.self)
+            raw.storeBytes(of: Float(1.2), toByteOffset: TrackpadGestureInput.touchStride * 2 + 48, as: Float.self)
+        }
+        let sizeSample = bytes.withUnsafeBytes {
+            TrackpadGestureInput.activeThreeFingerSample(touches: $0.baseAddress, touchCount: 3)
+        }
+        XCTAssertEqual(sizeSample?.isForcePressed, true)
     }
 
     func testRejectsWrongFingerCountInactiveStateAndInvalidCoordinates() {
-        var bytes = [UInt8](repeating: 0, count: 96)
+        var bytes = [UInt8](repeating: 0, count: TrackpadGestureInput.touchStride * 3)
         bytes.withUnsafeMutableBytes { raw in
-            raw.storeBytes(of: Int32(2), toByteOffset: 20, as: Int32.self)
-            raw.storeBytes(of: Float(0.5), toByteOffset: 32, as: Float.self)
-            raw.storeBytes(of: Float(0.5), toByteOffset: 36, as: Float.self)
+            for index in 0..<3 {
+                let base = index * TrackpadGestureInput.touchStride
+                raw.storeBytes(of: Int32(index == 0 ? 2 : 4), toByteOffset: base + 20, as: Int32.self)
+                raw.storeBytes(of: Float(0.5), toByteOffset: base + 32, as: Float.self)
+                raw.storeBytes(of: Float(0.5), toByteOffset: base + 36, as: Float.self)
+            }
         }
         bytes.withUnsafeBytes {
             XCTAssertNil(TrackpadGestureInput.activeThreeFingerSample(touches: $0.baseAddress, touchCount: 3))

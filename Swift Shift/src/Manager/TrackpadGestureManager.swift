@@ -29,22 +29,43 @@ private func swiftShiftTrackpadFrameCallback(
 }
 
 enum TrackpadGestureInput {
+  struct Sample: Equatable {
+    let position: CGPoint
+    let isForcePressed: Bool
+  }
+
+  static let touchStride = 96
+  static let forceSizeThreshold: Float = 1.05
+
   /// The first contact's state and normalized position have remained stable on
   /// macOS 26+ even where the private per-contact stride changed. The framework's
   /// own touchCount is used instead of indexing later contacts.
   static func activeThreeFingerSample(
     touches: UnsafeRawPointer?,
     touchCount: Int
-  ) -> CGPoint? {
+  ) -> Sample? {
     guard touchCount == 3, let touches else { return nil }
-    let state = touches.load(fromByteOffset: 20, as: Int32.self)
-    guard state == 3 || state == 4 else { return nil }
-    let x = touches.load(fromByteOffset: 32, as: Float.self)
-    let y = touches.load(fromByteOffset: 36, as: Float.self)
-    guard x.isFinite, y.isFinite, (Float(0)...Float(1)).contains(x), (Float(0)...Float(1)).contains(y) else {
-      return nil
+    var xTotal: Float = 0
+    var yTotal: Float = 0
+    var isForcePressed = false
+    for index in 0..<touchCount {
+      let base = index * touchStride
+      let state = touches.load(fromByteOffset: base + 20, as: Int32.self)
+      guard state == 3 || state == 4 || state == 5 else { return nil }
+      let x = touches.load(fromByteOffset: base + 32, as: Float.self)
+      let y = touches.load(fromByteOffset: base + 36, as: Float.self)
+      let size = touches.load(fromByteOffset: base + 48, as: Float.self)
+      guard x.isFinite, y.isFinite, (Float(0)...Float(1)).contains(x), (Float(0)...Float(1)).contains(y) else {
+        return nil
+      }
+      xTotal += x
+      yTotal += y
+      isForcePressed = isForcePressed || state == 5 || (size.isFinite && size >= forceSizeThreshold)
     }
-    return CGPoint(x: CGFloat(x), y: CGFloat(y))
+    return Sample(
+      position: CGPoint(x: CGFloat(xTotal / 3), y: CGFloat(yTotal / 3)),
+      isForcePressed: isForcePressed
+    )
   }
 }
 
@@ -63,6 +84,9 @@ final class TrackpadGestureManager {
   private let eventSubscriberKey = "trackpadGestures"
   private let movementScale = CGSize(width: 1500, height: 1000)
   private let activationDistance: CGFloat = 0.004
+  private let smoothingFactor: CGFloat = 0.38
+  private let movementDeadZone: CGFloat = 0.00025
+  private let cursorWarpInterval: TimeInterval = 1.0 / 60.0
 
   private var frameworkHandle: UnsafeMutableRawPointer?
   private var deviceList: CFArray?
@@ -79,7 +103,9 @@ final class TrackpadGestureManager {
   // Main-thread gesture state.
   private var candidateTouchPosition: CGPoint?
   private var lastTouchPosition: CGPoint?
+  private var smoothedTouchPosition: CGPoint?
   private var virtualPointerLocation: CGPoint?
+  private var lastCursorWarpTime: TimeInterval = 0
   private var activeAction: GestureAction?
   private var wakeObserver: Any?
 
@@ -238,8 +264,9 @@ final class TrackpadGestureManager {
     }
   }
 
-  private func handleThreeFingerSample(_ touchPosition: CGPoint, timestamp: Double) {
+  private func handleThreeFingerSample(_ sample: TrackpadGestureInput.Sample, timestamp: Double) {
     guard shouldRun else { finishGesture(); return }
+    let touchPosition = filteredPosition(sample.position)
     if activeAction == nil {
       if candidateTouchPosition == nil {
         candidateTouchPosition = touchPosition
@@ -248,20 +275,43 @@ final class TrackpadGestureManager {
         return
       }
       guard let candidate = candidateTouchPosition,
-            hypot(touchPosition.x - candidate.x, touchPosition.y - candidate.y) >= activationDistance,
+            (sample.isForcePressed || hypot(touchPosition.x - candidate.x, touchPosition.y - candidate.y) >= activationDistance),
             let pointer = virtualPointerLocation,
             MouseTracker.shared.startTrackingForExternalMouseUpdates(for: .move, initialMouseLocation: pointer)
       else { return }
       activeAction = .move
     }
 
+    if sample.isForcePressed { switchToResize() }
+
     guard let previous = lastTouchPosition, var pointer = virtualPointerLocation else { return }
-    pointer.x += (touchPosition.x - previous.x) * movementScale.width
-    pointer.y -= (touchPosition.y - previous.y) * movementScale.height
+    var deltaX = touchPosition.x - previous.x
+    var deltaY = touchPosition.y - previous.y
+    if abs(deltaX) < movementDeadZone { deltaX = 0 }
+    if abs(deltaY) < movementDeadZone { deltaY = 0 }
+    pointer.x += deltaX * movementScale.width
+    pointer.y -= deltaY * movementScale.height
     lastTouchPosition = touchPosition
     virtualPointerLocation = pointer
-    CGWarpMouseCursorPosition(pointer)
+    let now = ProcessInfo.processInfo.systemUptime
+    if now - lastCursorWarpTime >= cursorWarpInterval {
+      CGWarpMouseCursorPosition(pointer)
+      lastCursorWarpTime = now
+    }
     MouseTracker.shared.queueExternalMouseUpdate(withMouseLocation: pointer, timestamp: timestamp)
+  }
+
+  private func filteredPosition(_ raw: CGPoint) -> CGPoint {
+    guard let previous = smoothedTouchPosition else {
+      smoothedTouchPosition = raw
+      return raw
+    }
+    let filtered = CGPoint(
+      x: previous.x + (raw.x - previous.x) * smoothingFactor,
+      y: previous.y + (raw.y - previous.y) * smoothingFactor
+    )
+    smoothedTouchPosition = filtered
+    return filtered
   }
 
   private func switchToResize() {
@@ -283,7 +333,9 @@ final class TrackpadGestureManager {
     activeAction = nil
     candidateTouchPosition = nil
     lastTouchPosition = nil
+    smoothedTouchPosition = nil
     virtualPointerLocation = nil
+    lastCursorWarpTime = 0
   }
 
   private func loadFramework() -> Bool {
