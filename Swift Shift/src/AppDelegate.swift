@@ -14,6 +14,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
   func applicationDidFinishLaunching(_ notification: Notification) {
     let _ = ShortcutsManager.shared // immediately register shortcuts so we won't wait for the UI
     MouseOnlyActionManager.shared.updateSubscriptions()
+    TrackpadGestureManager.shared.updateEnabledState()
     let _ = GlobalToggleManager.shared
   }
   
@@ -26,6 +27,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     shortcutMonitor?.removeAllActions()
     ShortcutsManager.shared.cleanupAllShortcuts()
     MouseOnlyActionManager.shared.cleanup()
+    TrackpadGestureManager.shared.cleanup()
     GlobalToggleManager.shared.cleanup()
   }
 }

@@ -263,6 +263,36 @@ final class EdgeTilingGeometryTests: XCTestCase {
     }
 }
 
+final class TrackpadGestureInputTests: XCTestCase {
+    func testDecodesActiveThreeFingerSampleFromStableFirstContactFields() {
+        var bytes = [UInt8](repeating: 0, count: 96)
+        bytes.withUnsafeMutableBytes { raw in
+            raw.storeBytes(of: Int32(4), toByteOffset: 20, as: Int32.self)
+            raw.storeBytes(of: Float(0.25), toByteOffset: 32, as: Float.self)
+            raw.storeBytes(of: Float(0.75), toByteOffset: 36, as: Float.self)
+        }
+        let point = bytes.withUnsafeBytes {
+            TrackpadGestureInput.activeThreeFingerSample(touches: $0.baseAddress, touchCount: 3)
+        }
+        guard let point else { return XCTFail("Expected an active three-finger sample") }
+        XCTAssertEqual(point.x, 0.25, accuracy: 0.0001)
+        XCTAssertEqual(point.y, 0.75, accuracy: 0.0001)
+    }
+
+    func testRejectsWrongFingerCountInactiveStateAndInvalidCoordinates() {
+        var bytes = [UInt8](repeating: 0, count: 96)
+        bytes.withUnsafeMutableBytes { raw in
+            raw.storeBytes(of: Int32(2), toByteOffset: 20, as: Int32.self)
+            raw.storeBytes(of: Float(0.5), toByteOffset: 32, as: Float.self)
+            raw.storeBytes(of: Float(0.5), toByteOffset: 36, as: Float.self)
+        }
+        bytes.withUnsafeBytes {
+            XCTAssertNil(TrackpadGestureInput.activeThreeFingerSample(touches: $0.baseAddress, touchCount: 3))
+            XCTAssertNil(TrackpadGestureInput.activeThreeFingerSample(touches: $0.baseAddress, touchCount: 2))
+        }
+    }
+}
+
 final class MouseChordTests: XCTestCase {
     func testStagedMiddleThenRightChordSurvivesMissingHIDState() {
         let required: Set<MouseButton> = [.middle, .right]

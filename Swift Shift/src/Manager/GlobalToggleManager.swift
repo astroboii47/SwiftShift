@@ -25,6 +25,7 @@ final class GlobalToggleManager {
   func setEnabled(_ enabled: Bool) {
     UserDefaults.standard.set(enabled, forKey: PreferenceKey.swiftShiftEnabled.rawValue)
     ShortcutsManager.shared.applyEnabledState()
+    TrackpadGestureManager.shared.updateEnabledState()
     NotificationCenter.default.post(name: .swiftShiftEnabledDidChange, object: nil)
   }
 

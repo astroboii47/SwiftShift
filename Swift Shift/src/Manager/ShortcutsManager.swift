@@ -502,6 +502,7 @@ class ShortcutsManager {
     CGEventSupervisor.shared.cancelAll()
     updateGlobalShortcuts()
     MouseOnlyActionManager.shared.forceRebuild()
+    TrackpadGestureManager.shared.updateEnabledState()
   }
 
   func applyEnabledState() {
@@ -1438,6 +1439,10 @@ class MouseOnlyActionManager {
 
   private func handle(_ event: CGEvent) {
     if isSwiftShiftReplay(event) { return }
+    if TrackpadGestureManager.shared.isGestureActive {
+      if event.type == .leftMouseDown || event.type == .leftMouseUp { event.cancel() }
+      return
+    }
     if event.type == .scrollWheel {
       handleMouseButtonScroll(event)
       return

@@ -47,6 +47,7 @@ enum PreferenceKey: String {
     case useQuadrants = "useQuadrants"
     case snapToWindows = "snapToWindows"
     case tileAtScreenEdges = "tileAtScreenEdges"
+    case trackpadGesturesEnabled = "trackpadGesturesEnabled"
     case resizeWithOptionScroll = "resizeWithOptionScroll"
     case scrollResizeTrigger = "scrollResizeTrigger"
     case invertScrollResize = "invertScrollResize"

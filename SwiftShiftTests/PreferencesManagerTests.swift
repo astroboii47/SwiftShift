@@ -14,6 +14,7 @@ final class PreferencesManagerTests: XCTestCase {
         defaults.removeObject(forKey: PreferenceKey.useQuadrants.rawValue)
         defaults.removeObject(forKey: PreferenceKey.snapToWindows.rawValue)
         defaults.removeObject(forKey: PreferenceKey.tileAtScreenEdges.rawValue)
+        defaults.removeObject(forKey: PreferenceKey.trackpadGesturesEnabled.rawValue)
         defaults.removeObject(forKey: PreferenceKey.requireMouseClick.rawValue)
         // Default to migration-complete to prevent tests from accidentally triggering migration
         defaults.set(true, forKey: PreferenceKey.didMigrateDefaultIgnoredApps.rawValue)
@@ -33,6 +34,7 @@ final class PreferencesManagerTests: XCTestCase {
         defaults.removeObject(forKey: PreferenceKey.useQuadrants.rawValue)
         defaults.removeObject(forKey: PreferenceKey.snapToWindows.rawValue)
         defaults.removeObject(forKey: PreferenceKey.tileAtScreenEdges.rawValue)
+        defaults.removeObject(forKey: PreferenceKey.trackpadGesturesEnabled.rawValue)
         defaults.removeObject(forKey: PreferenceKey.requireMouseClick.rawValue)
         defaults.synchronize()
         PreferencesManager.invalidateIgnoredAppsCache()

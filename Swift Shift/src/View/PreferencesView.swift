@@ -37,6 +37,7 @@ struct PreferencesView: View {
   @AppStorage(PreferenceKey.useQuadrants.rawValue) private var useQuadrants = false
   @AppStorage(PreferenceKey.snapToWindows.rawValue) private var snapToWindows = true
   @AppStorage(PreferenceKey.tileAtScreenEdges.rawValue) private var tileAtScreenEdges = true
+  @AppStorage(PreferenceKey.trackpadGesturesEnabled.rawValue) private var trackpadGesturesEnabled = false
 
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
@@ -89,6 +90,16 @@ struct PreferencesView: View {
         subtitle: "Preview and tile windows while moving",
         icon: "rectangle.split.2x1"
       )
+
+      PreferenceToggle(
+        isOn: $trackpadGesturesEnabled,
+        title: "Three-finger trackpad gestures",
+        subtitle: "Drag to move; force-click and hold to resize",
+        icon: "hand.raised.fingers.spread"
+      )
+      .onChange(of: trackpadGesturesEnabled) { _ in
+        TrackpadGestureManager.shared.updateEnabledState()
+      }
 
     }
   }
