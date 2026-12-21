@@ -84,9 +84,8 @@ final class TrackpadGestureManager {
   private let eventSubscriberKey = "trackpadGestures"
   private let movementScale = CGSize(width: 1500, height: 1000)
   private let activationDistance: CGFloat = 0.004
-  private let smoothingFactor: CGFloat = 0.38
-  private let movementDeadZone: CGFloat = 0.00025
-  private let cursorWarpInterval: TimeInterval = 1.0 / 60.0
+  private let minimumSmoothingFactor: CGFloat = 0.70
+  private let movementDeadZone: CGFloat = 0.00008
 
   private var frameworkHandle: UnsafeMutableRawPointer?
   private var deviceList: CFArray?
@@ -99,13 +98,16 @@ final class TrackpadGestureManager {
   // Access to this flag occurs from the private framework's callback thread.
   private let callbackLock = NSLock()
   private var callbackSawThreeFingers = false
+  private var pendingSample: (sample: TrackpadGestureInput.Sample, timestamp: Double)?
+  private var pendingFinish = false
+  private var frameDrainScheduled = false
+  private var suppressingLeftMouseSequence = false
 
   // Main-thread gesture state.
   private var candidateTouchPosition: CGPoint?
   private var lastTouchPosition: CGPoint?
   private var smoothedTouchPosition: CGPoint?
   private var virtualPointerLocation: CGPoint?
-  private var lastCursorWarpTime: TimeInterval = 0
   private var activeAction: GestureAction?
   private var wakeObserver: Any?
 
@@ -147,12 +149,46 @@ final class TrackpadGestureManager {
     callbackLock.lock()
     let wasThreeFingers = callbackSawThreeFingers
     callbackSawThreeFingers = sample != nil
+    if let sample {
+      pendingSample = (sample, timestamp)
+      pendingFinish = false
+    } else if wasThreeFingers {
+      pendingSample = nil
+      pendingFinish = true
+    }
+    let shouldScheduleDrain = (sample != nil || wasThreeFingers) && !frameDrainScheduled
+    if shouldScheduleDrain { frameDrainScheduled = true }
     callbackLock.unlock()
 
-    if let sample {
-      DispatchQueue.main.async { [weak self] in self?.handleThreeFingerSample(sample, timestamp: timestamp) }
-    } else if wasThreeFingers {
-      DispatchQueue.main.async { [weak self] in self?.finishGesture() }
+    if shouldScheduleDrain {
+      DispatchQueue.main.async { [weak self] in self?.drainLatestFrame() }
+    }
+  }
+
+  /// Raw contact callbacks can arrive faster than the main thread can apply AX
+  /// window updates. Keep only the newest frame so latency cannot accumulate.
+  private func drainLatestFrame() {
+    callbackLock.lock()
+    let update = pendingSample
+    let shouldFinish = pendingFinish
+    pendingSample = nil
+    pendingFinish = false
+    frameDrainScheduled = false
+    callbackLock.unlock()
+
+    if let update {
+      handleThreeFingerSample(update.sample, timestamp: update.timestamp)
+    } else if shouldFinish {
+      finishGesture()
+    }
+
+    callbackLock.lock()
+    let hasMoreWork = pendingSample != nil || pendingFinish
+    let shouldScheduleMore = hasMoreWork && !frameDrainScheduled
+    if shouldScheduleMore { frameDrainScheduled = true }
+    callbackLock.unlock()
+    if shouldScheduleMore {
+      DispatchQueue.main.async { [weak self] in self?.drainLatestFrame() }
     }
   }
 
@@ -217,6 +253,7 @@ final class TrackpadGestureManager {
     let rawTypes = [
       CGEventType.leftMouseDown,
       CGEventType.leftMouseUp,
+      CGEventType.leftMouseDragged,
       CGEventType(rawValue: UInt32(NSEvent.EventType.gesture.rawValue)),
       CGEventType(rawValue: UInt32(NSEvent.EventType.pressure.rawValue))
     ].compactMap { $0 }
@@ -248,16 +285,39 @@ final class TrackpadGestureManager {
   }
 
   private func handleSystemEvent(_ event: CGEvent) {
-    guard isGestureActive else { return }
     let rawType = event.type.rawValue
+    callbackLock.lock()
+    let hasThreeFingerContact = callbackSawThreeFingers
+    let ownsLeftMouseSequence = suppressingLeftMouseSequence
+    callbackLock.unlock()
+    let ownsGesture = isGestureActive || hasThreeFingerContact || ownsLeftMouseSequence
+    guard ownsGesture else { return }
+
+    if event.type == .leftMouseDown {
+      callbackLock.lock()
+      suppressingLeftMouseSequence = true
+      callbackLock.unlock()
+      event.cancel()
+      return
+    }
+    if event.type == .leftMouseDragged {
+      event.cancel()
+      return
+    }
+    if event.type == .leftMouseUp {
+      callbackLock.lock()
+      suppressingLeftMouseSequence = false
+      callbackLock.unlock()
+      event.cancel()
+      return
+    }
     if rawType == UInt32(NSEvent.EventType.pressure.rawValue),
        let pressureEvent = NSEvent(cgEvent: event), pressureEvent.stage >= 2 {
       switchToResize()
       event.cancel()
       return
     }
-    if rawType == UInt32(NSEvent.EventType.gesture.rawValue) ||
-       event.type == .leftMouseDown || event.type == .leftMouseUp {
+    if rawType == UInt32(NSEvent.EventType.gesture.rawValue) {
       // Keep the three-finger gesture from also clicking the underlying app or
       // activating Mission Control once Swift Shift owns the gesture.
       event.cancel()
@@ -293,12 +353,14 @@ final class TrackpadGestureManager {
     pointer.y -= deltaY * movementScale.height
     lastTouchPosition = touchPosition
     virtualPointerLocation = pointer
-    let now = ProcessInfo.processInfo.systemUptime
-    if now - lastCursorWarpTime >= cursorWarpInterval {
-      CGWarpMouseCursorPosition(pointer)
-      lastCursorWarpTime = now
-    }
-    MouseTracker.shared.queueExternalMouseUpdate(withMouseLocation: pointer, timestamp: timestamp)
+    // The raw callback is already coalesced to the newest available frame, so
+    // update the cursor and window immediately instead of adding another queue.
+    CGWarpMouseCursorPosition(pointer)
+    MouseTracker.shared.updateTracking(
+      withMouseLocation: pointer,
+      timestamp: timestamp,
+      allowsKeyInterruption: false
+    )
   }
 
   private func filteredPosition(_ raw: CGPoint) -> CGPoint {
@@ -306,9 +368,13 @@ final class TrackpadGestureManager {
       smoothedTouchPosition = raw
       return raw
     }
+    let distance = hypot(raw.x - previous.x, raw.y - previous.y)
+    // Preserve a little filtering for stationary-finger noise, but rapidly
+    // approach 1:1 tracking as soon as the gesture is moving.
+    let factor = min(1, minimumSmoothingFactor + distance * 60)
     let filtered = CGPoint(
-      x: previous.x + (raw.x - previous.x) * smoothingFactor,
-      y: previous.y + (raw.y - previous.y) * smoothingFactor
+      x: previous.x + (raw.x - previous.x) * factor,
+      y: previous.y + (raw.y - previous.y) * factor
     )
     smoothedTouchPosition = filtered
     return filtered
@@ -317,7 +383,11 @@ final class TrackpadGestureManager {
   private func switchToResize() {
     guard activeAction == .move, let pointer = virtualPointerLocation else { return }
     MouseTracker.shared.stopTracking(for: .move)
-    if MouseTracker.shared.startTrackingForExternalMouseUpdates(for: .resize, initialMouseLocation: pointer) {
+    if MouseTracker.shared.startTrackingForExternalMouseUpdates(
+      for: .resize,
+      initialMouseLocation: pointer,
+      useQuadrants: false
+    ) {
       activeAction = .resize
     } else {
       activeAction = nil
@@ -335,7 +405,6 @@ final class TrackpadGestureManager {
     lastTouchPosition = nil
     smoothedTouchPosition = nil
     virtualPointerLocation = nil
-    lastCursorWarpTime = 0
   }
 
   private func loadFramework() -> Bool {

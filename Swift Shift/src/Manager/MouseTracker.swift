@@ -187,9 +187,18 @@ class MouseTracker {
         if trackedWindow != nil { registerMouseEventMonitor(button: button); startTrackingTimer(); isTracking = true }
     }
     @discardableResult
-    func startTrackingForExternalMouseUpdates(for action: MouseAction, initialMouseLocation: NSPoint) -> Bool {
+    func startTrackingForExternalMouseUpdates(
+        for action: MouseAction,
+        initialMouseLocation: NSPoint,
+        useQuadrants: Bool? = nil
+    ) -> Bool {
         if currentAction != .none { stopTracking(for: currentAction) }
-        prepareTracking(for: action, mouseLocation: initialMouseLocation, coordinateSpace: .coreGraphics)
+        prepareTracking(
+            for: action,
+            mouseLocation: initialMouseLocation,
+            coordinateSpace: .coreGraphics,
+            useQuadrants: useQuadrants
+        )
         guard trackedWindow != nil else {
             return false
         }
@@ -299,12 +308,17 @@ class MouseTracker {
             quadrant = determineQuadrant(mouseLocation: windowBoundsMouseLocation(m), windowSize: s, windowLocation: w)
         }
     }
-    private func prepareTracking(for action: MouseAction, mouseLocation: NSPoint, coordinateSpace: MouseLocationCoordinateSpace) {
+    private func prepareTracking(
+        for action: MouseAction,
+        mouseLocation: NSPoint,
+        coordinateSpace: MouseLocationCoordinateSpace,
+        useQuadrants: Bool? = nil
+    ) {
         mouseLocationCoordinateSpace = coordinateSpace
         let currentWindow = coordinateSpace == .coreGraphics ? WindowManager.getCurrentWindow(at: mouseLocation) : WindowManager.getCurrentWindow()
         guard let currentWindow = currentWindow, !shouldIgnore(window: currentWindow) else { trackedWindow = nil; return }
         shouldFocusWindow = PreferencesManager.loadBool(for: .focusOnApp, defaultValue: true)
-        shouldUseQuadrants = PreferencesManager.loadBool(for: .useQuadrants)
+        shouldUseQuadrants = useQuadrants ?? PreferencesManager.loadBool(for: .useQuadrants)
         trackedWindowIsFocused = false; currentAction = action; initialMouseLocation = mouseLocation
         trackedWindow = currentWindow; initialWindowLocation = WindowManager.getPosition(window: currentWindow)
         windowSize = WindowManager.getSize(window: currentWindow); pendingMouseLocation = nil
