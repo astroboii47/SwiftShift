@@ -4,30 +4,55 @@ import UniformTypeIdentifiers
 
 struct IgnoredAppsTabView: View {
   @State private var ignoredApps: [String] = []
+  @State private var ignoredProcesses: [String] = []
   @State private var appNames: [String: String] = [:]
+  @State private var notice: String? = nil
 
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
       // Header
       VStack(alignment: .leading, spacing: 4) {
         SectionHeader(title: "Ignored Apps", icon: "eye.slash")
-        Text("These apps won't respond to Swift Shift shortcuts.")
+        Text("These apps won't respond to Swift Shift shortcuts. Games are ignored by default.")
           .font(.system(size: 11))
+          .fixedSize(horizontal: false, vertical: true)
           .foregroundStyle(.tertiary)
       }
 
-      // Add button
-      Button {
-        selectApp()
-      } label: {
-        HStack(spacing: 4) {
-          Image(systemName: "plus.circle.fill")
-          Text("Add Application")
+      // Add buttons
+      HStack(spacing: 12) {
+        Button {
+          selectApp()
+        } label: {
+          HStack(spacing: 4) {
+            Image(systemName: "plus.circle.fill")
+            Text("Add app")
+          }
+          .font(.system(size: 12, weight: .medium))
         }
-        .font(.system(size: 12, weight: .medium))
+        .buttonStyle(.plain)
+        .foregroundStyle(.tint)
+
+        Button {
+          addActiveApp()
+        } label: {
+          HStack(spacing: 4) {
+            Image(systemName: "app.badge.fill")
+            Text("Add active app")
+          }
+          .font(.system(size: 12, weight: .medium))
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.tint)
+        .help("Ignores the app you used last, even if it is not in /Applications")
+
       }
-      .buttonStyle(.plain)
-      .foregroundStyle(.tint)
+
+      if let notice = notice {
+        Text(notice)
+          .font(.system(size: 11))
+          .foregroundStyle(.secondary)
+      }
 
       // List
       if ignoredApps.isEmpty {
@@ -69,9 +94,40 @@ struct IgnoredAppsTabView: View {
         }
       }
 
-      Text("System apps like Notification Center are always ignored.")
+      Text("System apps like Notification Center are always ignored. Fullscreen windows are never moved.")
         .font(.system(size: 10))
+        .fixedSize(horizontal: false, vertical: true)
         .foregroundStyle(.quaternary)
+
+      if !ignoredProcesses.isEmpty {
+        VStack(alignment: .leading, spacing: 4) {
+          Text("Ignored processes")
+            .font(.system(size: 11, weight: .medium))
+            .foregroundStyle(.secondary)
+          VStack(spacing: 2) {
+            ForEach(ignoredProcesses, id: \.self) { proc in
+              HStack {
+                Text(proc)
+                  .font(.system(size: 12))
+                  .lineLimit(1)
+                Spacer()
+                Button {
+                  removeProcess(proc)
+                } label: {
+                  Image(systemName: "minus.circle.fill")
+                    .font(.system(size: 13))
+                    .foregroundStyle(.red.opacity(0.7))
+                }
+                .buttonStyle(.plain)
+              }
+              .padding(.horizontal, 10)
+              .padding(.vertical, 6)
+              .background(.quaternary.opacity(0.3))
+              .clipShape(RoundedRectangle(cornerRadius: 6))
+            }
+          }
+        }
+      }
     }
     .padding(14)
     .onAppear { loadApps() }
@@ -79,12 +135,33 @@ struct IgnoredAppsTabView: View {
 
   private func loadApps() {
     ignoredApps = PreferencesManager.getUserIgnoredApps()
+    ignoredProcesses = PreferencesManager.getIgnoredProcesses()
+    notice = nil
     for bundleId in ignoredApps {
       if let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleId),
          let appBundle = Bundle(url: appURL),
          let appName = appBundle.object(forInfoDictionaryKey: "CFBundleName") as? String {
         appNames[bundleId] = appName
       }
+    }
+  }
+
+  private func addActiveApp() {
+    guard let front = NSWorkspace.shared.frontmostApplication else {
+      notice = "No active app found."
+      return
+    }
+    if let bid = front.bundleIdentifier {
+      PreferencesManager.addIgnoredApp(bid)
+      appNames[bid] = front.localizedName ?? bid
+      ignoredApps = PreferencesManager.getUserIgnoredApps()
+      notice = "Ignored \(front.localizedName ?? bid)."
+    } else if let exe = front.executableURL?.deletingPathExtension().lastPathComponent.lowercased() {
+      PreferencesManager.addIgnoredProcess(exe)
+      ignoredProcesses = PreferencesManager.getIgnoredProcesses()
+      notice = "Ignored process \(exe) (app has no bundle)."
+    } else {
+      notice = "Active app has no bundle or process name."
     }
   }
 
@@ -113,6 +190,13 @@ struct IgnoredAppsTabView: View {
   private func removeApp(_ bundleId: String) {
     PreferencesManager.removeIgnoredApp(bundleId)
     ignoredApps = PreferencesManager.getUserIgnoredApps()
+  }
+
+  private func removeProcess(_ name: String) {
+    var current = PreferencesManager.getIgnoredProcesses()
+    current.removeAll { $0.lowercased() == name.lowercased() }
+    PreferencesManager.setIgnoredProcesses(current)
+    ignoredProcesses = PreferencesManager.getIgnoredProcesses()
   }
 }
 

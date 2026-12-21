@@ -496,19 +496,27 @@ class ShortcutsManager {
   /// Call this when the CGEventTap may have been disabled by the system
   /// (sleep, display change, session lock, etc.).
   private func rebuildAllInputHooks() {
-    // Clear active shortcut state — after a system event we can't
-    // trust that modifier keys are still held. Let next key event
-    // re-establish tracking naturally.
+    // After a system event we can't trust that modifier keys are still held.
+    // Let the next key event re-establish tracking naturally.
+    stopAllActiveTracking()
+    CGEventSupervisor.shared.cancelAll()
+    updateGlobalShortcuts()
+    MouseOnlyActionManager.shared.forceRebuild()
+  }
+
+  func applyEnabledState() {
+    stopAllActiveTracking()
+    updateGlobalShortcuts()
+    MouseOnlyActionManager.shared.updateSubscriptions()
+  }
+
+  private func stopAllActiveTracking() {
     for type in ShortcutType.allCases where activeShortcuts[type] == true {
       let action: MouseAction = type == .move ? .move : .resize
       MouseTracker.shared.stopTracking(for: action)
       cleanupMouseSubscriptions(action: action)
       activeShortcuts[type] = false
     }
-
-    CGEventSupervisor.shared.cancelAll()
-    updateGlobalShortcuts()
-    MouseOnlyActionManager.shared.forceRebuild()
   }
 
   private func handleSpaceChange() {
@@ -976,6 +984,7 @@ class ShortcutsManager {
     shortcutsSuspendedForScrollResize.removeAll()
     clearActionsAndMonitors()
     isScrollResizeKeyboardActive = false
+    guard PreferencesManager.isSwiftShiftEnabled else { return }
 
     for type in ShortcutType.allCases {
       if let userShortcut = load(for: type), userShortcut.keyboardEnabled, let keyboardShortcut = userShortcut.keyboardShortcut {
@@ -1416,6 +1425,7 @@ class MouseOnlyActionManager {
   }
 
   private func configuredTriggers() -> [Set<MouseButton>: MouseAction] {
+    guard PreferencesManager.isSwiftShiftEnabled else { return [:] }
     var result: [Set<MouseButton>: MouseAction] = [:]
     for type in ShortcutType.allCases {
       guard let shortcut = ShortcutsManager.shared.load(for: type),
