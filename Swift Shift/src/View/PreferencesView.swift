@@ -39,6 +39,8 @@ struct PreferencesView: View {
   @AppStorage(PreferenceKey.tileAtScreenEdges.rawValue) private var tileAtScreenEdges = true
   @AppStorage(PreferenceKey.trackpadGesturesEnabled.rawValue) private var trackpadGesturesEnabled = false
 
+  @AppStorage(PreferenceKey.sideButtonMode.rawValue) private var sideButtonMode = 0
+
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
       HStack(spacing: 8) {
@@ -90,6 +92,31 @@ struct PreferencesView: View {
         subtitle: "Preview and tile windows while moving",
         icon: "rectangle.split.2x1"
       )
+
+      HStack {
+        Image(systemName: "computermouse")
+          .font(.system(size: 13))
+          .foregroundStyle(.tint)
+          .frame(width: 18)
+        VStack(alignment: .leading, spacing: 1) {
+          Text("Hold side button")
+            .font(.system(size: 12, weight: .medium))
+          Text("Left drag moves; right drag and scroll resize")
+            .font(.system(size: 10))
+            .foregroundStyle(.tertiary)
+        }
+        Spacer()
+        Picker("Side button", selection: $sideButtonMode) {
+          Text("Off").tag(0)
+          Text("Mouse 4").tag(3)
+          Text("Mouse 5").tag(4)
+        }
+        .labelsHidden()
+        .frame(width: 105)
+      }
+      .onChange(of: sideButtonMode) { _ in
+        SideButtonModeManager.shared.updateSubscription()
+      }
 
       PreferenceToggle(
         isOn: $trackpadGesturesEnabled,

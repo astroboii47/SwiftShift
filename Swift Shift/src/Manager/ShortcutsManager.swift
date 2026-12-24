@@ -502,6 +502,7 @@ class ShortcutsManager {
     CGEventSupervisor.shared.cancelAll()
     updateGlobalShortcuts()
     MouseOnlyActionManager.shared.forceRebuild()
+    SideButtonModeManager.shared.updateSubscription()
     TrackpadGestureManager.shared.updateEnabledState()
   }
 
@@ -509,6 +510,7 @@ class ShortcutsManager {
     stopAllActiveTracking()
     updateGlobalShortcuts()
     MouseOnlyActionManager.shared.updateSubscriptions()
+    SideButtonModeManager.shared.updateSubscription()
   }
 
   private func stopAllActiveTracking() {
@@ -1013,7 +1015,8 @@ class ShortcutsManager {
   private func addScrollResizeSubscription() {
     let key = "scrollResize"
     CGEventSupervisor.shared.subscribe(as: key, to: .cgEvents(.scrollWheel), using: { [weak self] event in
-      guard let self = self, let scrollEvent = NSEvent(cgEvent: event) else { return }
+      guard let self = self, !SideButtonModeManager.shared.isHeld,
+            let scrollEvent = NSEvent(cgEvent: event) else { return }
       let configuration = self.loadScrollResizeConfiguration()
       guard configuration.keyboardEnabled,
             configuration.keyboardActivationMouseButton == .none
@@ -1439,6 +1442,8 @@ class MouseOnlyActionManager {
 
   private func handle(_ event: CGEvent) {
     if isSwiftShiftReplay(event) { return }
+    if SideButtonModeManager.shared.isHeld || SideButtonModeManager.shared.isFinishing { return }
+    if SideButtonModeManager.shared.isHeld || SideButtonModeManager.shared.isFinishing { return }
     if TrackpadGestureManager.shared.isGestureActive {
       if event.type == .leftMouseDown || event.type == .leftMouseUp { event.cancel() }
       return
@@ -1732,6 +1737,166 @@ class MouseOnlyActionManager {
     buttonsDown = watched.filter { button in
       guard let cgButton = button.cgMouseButton else { return false }
       return CGEventSource.buttonState(.hidSystemState, button: cgButton)
+    }
+  }
+}
+
+/// Optional direct side-button gesture. A side button assigned No action in
+/// Logi Options+ must arrive as CG button 3 or 4. No synthetic Control required.
+final class SideButtonModeManager {
+  static let shared = SideButtonModeManager()
+  private let subscriber = "sideButtonMode"
+  private var selectedButton = 0
+  private(set) var isHeld = false
+  private(set) var isFinishing = false
+  private var down: CGEvent?
+  private var pendingButton: CGMouseButton?
+  private var activeButton: CGMouseButton?
+  private var activeAction: MouseAction?
+  private var scrolling = false
+
+  private init() {}
+
+  func updateSubscription() {
+    reset()
+    CGEventSupervisor.shared.cancel(subscriber: subscriber)
+    selectedButton = PreferencesManager.isSwiftShiftEnabled
+      ? UserDefaults.standard.integer(forKey: PreferenceKey.sideButtonMode.rawValue) : 0
+    guard selectedButton == 3 || selectedButton == 4 else { return }
+    CGEventSupervisor.shared.subscribe(as: subscriber,
+      to: .cgEvents(.otherMouseDown, .otherMouseUp,
+                    .leftMouseDown, .leftMouseUp, .leftMouseDragged,
+                    .rightMouseDown, .rightMouseUp, .rightMouseDragged, .scrollWheel),
+      using: { [weak self] event in self?.handle(event) })
+  }
+
+  func cleanup() {
+    CGEventSupervisor.shared.cancel(subscriber: subscriber)
+    reset()
+  }
+
+  private func reset() {
+    if let action = activeAction { MouseTracker.shared.stopTracking(for: action) }
+    if scrolling && MouseTracker.shared.isScrollResizing { MouseTracker.shared.stopTracking(for: .resize) }
+    isHeld = false
+    isFinishing = false
+    down = nil
+    pendingButton = nil
+    activeButton = nil
+    activeAction = nil
+    scrolling = false
+  }
+
+  private func handle(_ event: CGEvent) {
+    if isSwiftShiftReplay(event) { return }
+    if event.type == .otherMouseDown || event.type == .otherMouseUp {
+      guard event.getIntegerValueField(.mouseEventButtonNumber) == selectedButton else { return }
+      if event.type == .otherMouseDown {
+        guard !isHeld && !isFinishing && !TrackpadGestureManager.shared.isGestureActive &&
+              !ShortcutsManager.shared.hasActiveShortcut &&
+              !WindowManager.isIgnoredApp(at: event.location) else { return }
+        isHeld = true
+      } else {
+        guard isHeld else { return }
+        isHeld = false
+        if let action = activeAction { MouseTracker.shared.stopTracking(for: action) }
+        activeAction = nil
+        if scrolling && MouseTracker.shared.isScrollResizing { MouseTracker.shared.stopTracking(for: .resize) }
+        scrolling = false
+        if let down { postSwiftShiftReplay(down) }
+        down = nil
+        isFinishing = pendingButton != nil || activeButton != nil
+        pendingButton = nil
+      }
+      event.cancel()
+      return
+    }
+    guard isHeld || isFinishing else { return }
+    if event.type == .scrollWheel {
+      guard isHeld, !isFinishing, pendingButton == nil, activeButton == nil,
+            activeAction == nil, let scroll = NSEvent(cgEvent: event),
+            scroll.momentumPhase == [],
+            ScrollResizeInput.shouldResize(triggerActive: true,
+              vertical: scroll.scrollingDeltaY, horizontal: scroll.scrollingDeltaX,
+              hasBlockingShortcut: false) else { return }
+      let delta = ScrollResizeInput.steps(vertical: scroll.scrollingDeltaY,
+        precise: scroll.hasPreciseScrollingDeltas,
+        directionInvertedFromDevice: scroll.isDirectionInvertedFromDevice,
+        inverted: PreferencesManager.loadBool(for: .invertScrollResize))
+      if MouseTracker.shared.resizeWithScroll(at: event.location, delta: delta) {
+        scrolling = true
+        event.cancel()
+      }
+      return
+    }
+    let button: CGMouseButton
+    let action: MouseAction
+    let downType: CGEventType
+    let upType: CGEventType
+    let dragType: CGEventType
+    switch event.type {
+    case .leftMouseDown, .leftMouseUp, .leftMouseDragged:
+      button = .left; action = .move
+      downType = .leftMouseDown; upType = .leftMouseUp; dragType = .leftMouseDragged
+    case .rightMouseDown, .rightMouseUp, .rightMouseDragged:
+      button = .right; action = .resize
+      downType = .rightMouseDown; upType = .rightMouseUp; dragType = .rightMouseDragged
+    default: return
+    }
+    if isFinishing {
+      if event.type == upType && (pendingButton == button || activeButton == button) {
+        if activeButton == nil { postSwiftShiftReplay(event) }
+        isFinishing = false
+        pendingButton = nil
+        activeButton = nil
+        event.cancel()
+      } else if activeButton == button && event.type == dragType { event.cancel() }
+      return
+    }
+    if event.type == downType {
+      guard activeButton == nil && pendingButton == nil && !scrolling &&
+            !WindowManager.isIgnoredApp(at: event.location) else { return }
+      down = event.copy()
+      pendingButton = button
+      event.cancel()
+    } else if event.type == dragType {
+      if activeButton == button {
+        MouseTracker.shared.queueExternalMouseUpdate(withMouseLocation: event.location,
+          timestamp: ProcessInfo.processInfo.systemUptime)
+        event.cancel()
+      } else if pendingButton == button, let down {
+        guard hypot(event.location.x - down.location.x,
+                    event.location.y - down.location.y) > swiftShiftClickDragThreshold else {
+          event.cancel(); return
+        }
+        if MouseTracker.shared.startTrackingForExternalMouseUpdates(for: action,
+             initialMouseLocation: down.location) {
+          activeAction = action
+          activeButton = button
+          self.down = nil
+          pendingButton = nil
+          MouseTracker.shared.queueExternalMouseUpdate(withMouseLocation: event.location,
+            timestamp: ProcessInfo.processInfo.systemUptime)
+          event.cancel()
+        } else {
+          postSwiftShiftReplay(down)
+          self.down = nil
+          pendingButton = nil
+        }
+      }
+    } else if event.type == upType {
+      if activeButton == button {
+        MouseTracker.shared.stopTracking(for: action)
+        activeAction = nil
+        activeButton = nil
+        event.cancel()
+      } else if pendingButton == button, let down {
+        postSwiftShiftReplay(down)
+        postSwiftShiftReplay(event)
+        self.down = nil
+        pendingButton = nil
+        event.cancel()
+      }
     }
   }
 }
