@@ -1443,7 +1443,6 @@ class MouseOnlyActionManager {
   private func handle(_ event: CGEvent) {
     if isSwiftShiftReplay(event) { return }
     if SideButtonModeManager.shared.isHeld || SideButtonModeManager.shared.isFinishing { return }
-    if SideButtonModeManager.shared.isHeld || SideButtonModeManager.shared.isFinishing { return }
     if TrackpadGestureManager.shared.isGestureActive {
       if event.type == .leftMouseDown || event.type == .leftMouseUp { event.cancel() }
       return
@@ -1741,11 +1740,15 @@ class MouseOnlyActionManager {
   }
 }
 
-/// Optional direct side-button gesture. A side button assigned No action in
-/// Logi Options+ must arrive as CG button 3 or 4. No synthetic Control required.
+/// Optional direct side-button gesture. Detect the actual CG button number
+/// delivered by Logi Options+ rather than assuming a fixed physical mapping.
 final class SideButtonModeManager {
   static let shared = SideButtonModeManager()
   private let subscriber = "sideButtonMode"
+  static let detectionNotification = Notification.Name("sideButtonDetection")
+  private(set) var isDetecting = false
+  private var detectionGeneration = 0
+  private var detectedButtonPendingUp: Int?
   private var selectedButton = 0
   private(set) var isHeld = false
   private(set) var isFinishing = false
@@ -1757,12 +1760,26 @@ final class SideButtonModeManager {
 
   private init() {}
 
+  func beginDetection() {
+    isDetecting = true
+    detectionGeneration += 1
+    let generation = detectionGeneration
+    updateSubscription()
+    DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
+      guard let self, self.isDetecting, self.detectionGeneration == generation else { return }
+      self.isDetecting = false
+      self.updateSubscription()
+      NotificationCenter.default.post(name: Self.detectionNotification, object: nil,
+        userInfo: ["status": "No mouse button event received. Try assigning Back or Forward in Logi Options+."])
+    }
+  }
+
   func updateSubscription() {
     reset()
     CGEventSupervisor.shared.cancel(subscriber: subscriber)
     selectedButton = PreferencesManager.isSwiftShiftEnabled
       ? UserDefaults.standard.integer(forKey: PreferenceKey.sideButtonMode.rawValue) : 0
-    guard selectedButton == 3 || selectedButton == 4 else { return }
+    guard (3...15).contains(selectedButton) || isDetecting else { return }
     CGEventSupervisor.shared.subscribe(as: subscriber,
       to: .cgEvents(.otherMouseDown, .otherMouseUp,
                     .leftMouseDown, .leftMouseUp, .leftMouseDragged,
@@ -1790,7 +1807,24 @@ final class SideButtonModeManager {
   private func handle(_ event: CGEvent) {
     if isSwiftShiftReplay(event) { return }
     if event.type == .otherMouseDown || event.type == .otherMouseUp {
-      guard event.getIntegerValueField(.mouseEventButtonNumber) == selectedButton else { return }
+      let number = Int(event.getIntegerValueField(.mouseEventButtonNumber))
+      if event.type == .otherMouseUp && detectedButtonPendingUp == number {
+        detectedButtonPendingUp = nil
+        event.cancel()
+        return
+      }
+      if isDetecting && event.type == .otherMouseDown && (3...15).contains(number) {
+        detectedButtonPendingUp = number
+        isDetecting = false
+        detectionGeneration += 1
+        UserDefaults.standard.set(number, forKey: PreferenceKey.sideButtonMode.rawValue)
+        NotificationCenter.default.post(name: Self.detectionNotification, object: nil,
+          userInfo: ["status": "Detected Mouse \(number + 1)"])
+        updateSubscription()
+        event.cancel()
+        return
+      }
+      guard number == selectedButton else { return }
       if event.type == .otherMouseDown {
         guard !isHeld && !isFinishing && !TrackpadGestureManager.shared.isGestureActive &&
               !ShortcutsManager.shared.hasActiveShortcut &&

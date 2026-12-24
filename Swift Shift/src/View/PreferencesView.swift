@@ -40,6 +40,7 @@ struct PreferencesView: View {
   @AppStorage(PreferenceKey.trackpadGesturesEnabled.rawValue) private var trackpadGesturesEnabled = false
 
   @AppStorage(PreferenceKey.sideButtonMode.rawValue) private var sideButtonMode = 0
+  @State private var sideButtonDetectionStatus = ""
 
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
@@ -110,12 +111,31 @@ struct PreferencesView: View {
           Text("Off").tag(0)
           Text("Mouse 4").tag(3)
           Text("Mouse 5").tag(4)
+          Text("Mouse 6").tag(5)
+          Text("Mouse 7").tag(6)
+          if sideButtonMode > 6 { Text("Mouse \(sideButtonMode + 1)").tag(sideButtonMode) }
         }
         .labelsHidden()
         .frame(width: 105)
       }
       .onChange(of: sideButtonMode) { _ in
         SideButtonModeManager.shared.updateSubscription()
+      }
+
+      HStack {
+        Button("Detect side button") {
+          sideButtonDetectionStatus = "Press and release the side button now…"
+          SideButtonModeManager.shared.beginDetection()
+        }
+        .controlSize(.small)
+        if !sideButtonDetectionStatus.isEmpty {
+          Text(sideButtonDetectionStatus)
+            .font(.system(size: 10))
+            .foregroundStyle(.secondary)
+        }
+      }
+      .onReceive(NotificationCenter.default.publisher(for: SideButtonModeManager.detectionNotification)) { note in
+        sideButtonDetectionStatus = note.userInfo?["status"] as? String ?? ""
       }
 
       PreferenceToggle(
