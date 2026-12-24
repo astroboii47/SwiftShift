@@ -1902,8 +1902,15 @@ final class SideButtonModeManager {
       return
     }
     if event.type == downType {
-      guard activeButton == nil && pendingButton == nil && !scrolling &&
+      guard activeButton == nil && pendingButton == nil &&
             !WindowManager.isIgnoredApp(at: event.location) else { return }
+      // A wheel resize can still be active (or its idle timer may have just
+      // ended). Finish it before starting a click drag, without releasing the
+      // side-button trigger.
+      if scrolling {
+        if MouseTracker.shared.isScrollResizing { MouseTracker.shared.stopTracking(for: .resize) }
+        scrolling = false
+      }
       down = event.copy()
       pendingButton = button
       event.cancel()
