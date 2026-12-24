@@ -109,6 +109,7 @@ struct PreferencesView: View {
         Spacer()
         Picker("Side button", selection: $sideButtonMode) {
           Text("Off").tag(0)
+          Text("Logi Ctrl shortcut").tag(-1)
           Text("Mouse 4").tag(3)
           Text("Mouse 5").tag(4)
           Text("Mouse 6").tag(5)
@@ -116,7 +117,7 @@ struct PreferencesView: View {
           if sideButtonMode > 6 { Text("Mouse \(sideButtonMode + 1)").tag(sideButtonMode) }
         }
         .labelsHidden()
-        .frame(width: 105)
+        .frame(width: 145)
       }
       .onChange(of: sideButtonMode) { _ in
         SideButtonModeManager.shared.updateSubscription()
